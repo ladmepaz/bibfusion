@@ -17,7 +17,8 @@ def scopus_csv_to_df(file_path, scimago, score_cutoff=85):
       - and finally reorders columns to the given schema.
     """
     try:
-        df = pd.read_csv(file_path)
+        # A blank line in the export would turn 'year' into float ("2025.0") and break the SR
+        df = pd.read_csv(file_path).dropna(how='all').reset_index(drop=True)
 
         # --- Normalize column labels ---
         def transform_column_labels(columns):
@@ -30,6 +31,11 @@ def scopus_csv_to_df(file_path, scimago, score_cutoff=85):
             return out
 
         df.columns = transform_column_labels(df.columns)
+
+        if 'year' in df.columns:
+            year_num = pd.to_numeric(df['year'], errors='coerce')
+            if len(df) and year_num.notna().all():
+                df['year'] = year_num.astype(int)
 
         # --- Uppercase key text fields (ASCII) ---
         MAPEO_ESPECIAL = str.maketrans({
@@ -146,7 +152,7 @@ def scopus_csv_to_df(file_path, scimago, score_cutoff=85):
                     base = parts[0].upper()
                 else:
                     base = ''
-            year = str(row.get('year') or '').strip()
+            year = re.sub(r'\.0$', '', str(row.get('year') or '').strip())
             source = str(row.get('source_title') or '').strip().upper()
             sr_parts = [p for p in [base, year, source] if p]
             return ', '.join(sr_parts)
