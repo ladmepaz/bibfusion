@@ -1663,6 +1663,15 @@ def acceptance(art_out: pd.DataFrame, cit_out: pd.DataFrame, extra_out: Dict[str
     return res
 
 
+def resumen_huerfanas(audits) -> Tuple[int, List[str]]:
+    """Citas descartadas porque el citante no está en All_Articles: (total, citantes)."""
+    d = [x for x in audits.get("citas_huerfanas", []) if len(x)]
+    if not d:
+        return 0, []
+    sr = pd.concat(d, ignore_index=True)["SR"]
+    return len(sr), list(sr.value_counts().index)
+
+
 def _pct(a, b):
     return f"{(a - b) / a * 100:6.2f}%" if a else "   n/a"
 
@@ -1770,6 +1779,7 @@ def run(in_dir, out_dir, articles="All_Articles.csv", citation="All_Citation.csv
             break
         prev_sig = sig
 
+    n_huerf, citantes_huerf = resumen_huerfanas(audits)
     acc = acceptance(art, cit, extra)
     ok = all(v == 0 for k, v in acc.items() if not k.startswith("_"))
 
@@ -1797,11 +1807,16 @@ def run(in_dir, out_dir, articles="All_Articles.csv", citation="All_Citation.csv
         "pares_compatibles_no_unidos_justificados": acc["_pares_compatibles_justificados"],
         "All_Articles": {"antes": len(art0), "despues": len(art)},
         "All_Citation": {"antes": len(cit0), "despues": len(cit)},
+        "citas_descartadas_sin_citante": {"citas": n_huerf, "citantes": len(citantes_huerf)},
         "ok": ok,
     }
     (aud_dir / "resumen.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print_report(art0, cit0, extra0, art, cit, extra, pass_stats, acc, aud_dir, top)
     print(f"\nACEPTACIÓN issue #84: {'OK' if ok else 'FALLA'}")
+    if n_huerf:
+        print(f"[AVISO] Se descartaron {n_huerf:,} citas de {len(citantes_huerf):,} artículos citantes que no están "
+              f"en All_Articles. Revisa la entrada; detalle en {aud_dir / 'citas_huerfanas.csv'}")
+        print("        Ejemplos: " + " | ".join(citantes_huerf[:5]))
     if acc["fusiones_pendientes"]:
         print("Fusiones pendientes:", acc["_pendientes"][:10])
     return ok
