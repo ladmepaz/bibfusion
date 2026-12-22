@@ -41,6 +41,7 @@ Given raw exports from **WoS** (`.txt`) and/or **Scopus** (`.csv`), BibFusion ru
 5. **Harmonizes journals** against a SCImago Journal Rank (SJR) dataset, filling missing ISSN/EISSN and attaching journal-level metrics.
 6. **Deduplicates** and merges WoS + Scopus records into consolidated `All_*` tables.
 7. **Consolidates authors** into person-level identities (`AuthorPerson`, `AuthorAlias`, `AuthorConflicts`) to power author-level analyses.
+8. **Canonicalizes cited works** so that variants of the same reference share a single `SR` (`all_data_wos_scopus_canonical/`).
 
 The final outputs follow a relational model you can join with primary keys:
 
@@ -97,6 +98,7 @@ flowchart LR
         E1 --> M[merge_all_entities → All_*]
         E2 --> M
         E3 --> M
+        M --> N[canonical_ids → canonical All_*]
     end
 ```
 
@@ -263,14 +265,17 @@ your_data_folder/
 │   └── *temp_*.csv               # intermediate artifacts (debugging)
 ├── Scopus_results/       # generated when path_scopus is provided
 │   └── (same table layout as WoS_results)
-└── all_data_wos_scopus/  # generated when BOTH sources are provided
-    ├── All_Articles.csv
-    ├── All_Authors.csv
-    ├── All_ArticleAuthor.csv
-    ├── All_Citation.csv
-    ├── All_Affiliation.csv
-    ├── All_Journal.csv
-    └── All_Scimagodb.csv
+├── all_data_wos_scopus/  # generated when BOTH sources are provided
+│   ├── All_Articles.csv
+│   ├── All_Authors.csv
+│   ├── All_ArticleAuthor.csv
+│   ├── All_Citation.csv
+│   ├── All_Affiliation.csv
+│   ├── All_Journal.csv
+│   └── All_Scimagodb.csv
+└── all_data_wos_scopus_canonical/  # same All_* tables with canonical SRs
+    ├── SR_canonical_map.csv        # original SR → canonical SR
+    └── audit_issue84/              # merges, blocked merges, discarded rows and summary
 ```
 
 The pipeline prints the elapsed time of each step, so you can spot slow stages (OpenAlex enrichment is typically the bottleneck due to API rate limits).
@@ -291,6 +296,7 @@ preprocessing/
 │   ├── __main__.py         # CLI entry point
 │   ├── pipeline.py         # main orchestrator
 │   └── modules/            # WoS / Scopus / shared functions
+├── scripts/                # manual tools (validate_canonical_ids.py)
 ├── tests/                  # test scripts (see below)
 └── docs/                   # data dictionary & pipeline docs
 ```

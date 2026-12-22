@@ -58,3 +58,25 @@ def test_avisa_citas_sin_citante(tmp_path, capsys):
 def test_no_avisa_si_no_hay_descartes(tmp_path, capsys):
     assert _run(tmp_path, ["C A, 2024, J"]) == {"citas": 0, "citantes": 0}
     assert "Se descartaron" not in capsys.readouterr().out
+
+
+def test_repetir_no_deja_auditoria_anterior(tmp_path):
+    salida = tmp_path / "out"
+    _run(tmp_path, ["C A, 2024, J", "Z Z, 2020, K"])
+    assert (salida / "audit_issue84" / "citas_huerfanas.csv").exists()
+    cit = tmp_path / "in" / "All_Citation.csv"
+    pd.read_csv(cit).head(1).to_csv(cit, index=False)
+    ci.run(tmp_path / "in", salida)
+    assert not (salida / "audit_issue84" / "citas_huerfanas.csv").exists()
+
+
+def test_tablas_copiadas_se_actualizan(tmp_path):
+    entrada, salida = tmp_path / "in", tmp_path / "out"
+    entrada.mkdir(), salida.mkdir()
+    (salida / "All_Articles.csv").write_text("canonica")
+    (entrada / "All_Articles.csv").write_text("cruda")
+    for version in ("v1", "v2"):
+        (entrada / "All_Authors.csv").write_text(version)
+        assert ci.copy_unchanged_tables(entrada, salida) == ["All_Authors.csv"]
+        assert (salida / "All_Authors.csv").read_text() == version
+    assert (salida / "All_Articles.csv").read_text() == "canonica"

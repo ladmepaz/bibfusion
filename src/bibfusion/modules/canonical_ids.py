@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sys
 import unicodedata
 from collections import Counter, defaultdict
@@ -1757,6 +1758,7 @@ def run(in_dir, out_dir, articles="All_Articles.csv", citation="All_Citation.csv
 
     art, cit, extra = art0, cit0, extra0
     audits = defaultdict(list)
+    audit_names: Set[str] = set()
     composed: Dict[str, str] = {}
     pass_stats = []
     prev_sig = None
@@ -1766,6 +1768,7 @@ def run(in_dir, out_dir, articles="All_Articles.csv", citation="All_Citation.csv
         composed = {o: step.get(c, c) for o, c in composed.items()}
         for o, c in step.items():
             composed.setdefault(o, c)
+        audit_names.update(audit)
         for k, d in audit.items():
             if len(d):
                 audits[k].append(d.assign(pasada=p))
@@ -1789,6 +1792,8 @@ def run(in_dir, out_dir, articles="All_Articles.csv", citation="All_Citation.csv
         d.to_csv(out_dir / f"{name}.csv", index=False)
     pd.DataFrame(sorted(composed.items()), columns=["SR_original", "SR_canonico"]).to_csv(
         out_dir / "SR_canonical_map.csv", index=False)
+    for k in audit_names - set(audits):
+        (aud_dir / f"{k}.csv").unlink(missing_ok=True)  # informe de una ejecución anterior
     for k, ds in audits.items():
         d = pd.concat(ds, ignore_index=True)
         if k == "fusiones_bloqueadas":
@@ -1820,6 +1825,18 @@ def run(in_dir, out_dir, articles="All_Articles.csv", citation="All_Citation.csv
     if acc["fusiones_pendientes"]:
         print("Fusiones pendientes:", acc["_pendientes"][:10])
     return ok
+
+
+def copy_unchanged_tables(in_dir, out_dir) -> List[str]:
+    """Copia las tablas All_* que run() no reescribe. Siempre reemplaza la copia anterior."""
+    in_dir, out_dir = Path(in_dir), Path(out_dir)
+    propias = {"All_Articles.csv", "All_Citation.csv", "All_ArticleAuthor.csv", "All_Affiliation.csv"}
+    copiadas = []
+    for p in sorted(in_dir.glob("All_*.csv")):
+        if p.name not in propias:
+            shutil.copy(p, out_dir / p.name)
+            copiadas.append(p.name)
+    return copiadas
 
 
 def resolver_entrada(carpeta: str, ejecucion: str = ""):

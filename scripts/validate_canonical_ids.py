@@ -192,11 +192,11 @@ if __name__ == "__main__":
     if _in_notebook():
         _crudo, _limpio = _rutas_colab(globals())
         if _crudo is None:
-            print("Corre primero bibfusion_canonical.py en la celda anterior, o define CARPETA_EJECUCION.")
+            print("Corre primero canonical_ids.py en la celda anterior, o define CARPETA_EJECUCION.")
         elif not (_limpio / "All_Citation.csv").exists():
-            print(f"No encuentro la salida limpia en {_limpio}. Corre primero bibfusion_canonical.py.")
+            print(f"No encuentro la salida limpia en {_limpio}. Corre primero canonical_ids.py.")
         else:
             print(f"Crudo : {_crudo}\nLimpio: {_limpio}\n")
             validar(_crudo / "All_Citation.csv", _limpio / "All_Citation.csv")
     elif len(sys.argv) >= 3:
-        validar(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+        sys.exit(0 if validar(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None) else 1)
