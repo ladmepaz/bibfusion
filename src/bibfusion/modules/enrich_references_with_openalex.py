@@ -71,9 +71,9 @@ def get_paper_info_from_doi(
         for auth in data.get("authorships", []):
             author_data = auth.get("author", {})
 
-            name = author_data.get("display_name", "")
+            name = author_data.get("display_name") or ""
             orcid = author_data.get("orcid", "")
-            author_id = author_data.get("id", "")
+            author_id = author_data.get("id") or ""
 
             author_full_names.append(name)
             orcids.append(orcid if orcid else "NO ORCID")

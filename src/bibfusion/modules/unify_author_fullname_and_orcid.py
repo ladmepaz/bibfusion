@@ -7,9 +7,10 @@ def unify_author_fullname_and_orcid_core(
     no_orcid_value='NO ORCID'
 ):
     """
-    The original core function that does two steps:
-      1) unify name by ORCID (pick the longest name),
-      2) unify ORCID by the newly unified name (pick the most frequent ORCID, ignoring 'NO ORCID').
+    Unifies the name of the rows that share an ORCID (picks the longest name).
+    Rows without ORCID share an AuthorName but may be different people, so they are only unified
+    among those with the same OpenAlexAuthorID. The ORCID of each row is never replaced: missing
+    ones are filled earlier, in the enrich functions.
 
     Returns a DataFrame with 'UnifiedName' and 'UnifiedOrcid'.
     """
@@ -27,27 +28,15 @@ def unify_author_fullname_and_orcid_core(
         freq_df = freq_df.sort_values(by=['length', 'count'], ascending=[False, False])
         return freq_df['name'].iloc[0]
 
-    # 1) Group by ORCID → unify name
-    best_name_per_orcid = (
-        df.groupby(orcid_col)[fullname_col].agg(pick_longest_name)
-    )
-    df['UnifiedName'] = df[orcid_col].map(best_name_per_orcid)
-
-    def pick_most_frequent_orcid(orcids_series):
-        freq = orcids_series.value_counts(dropna=False)
-        if no_orcid_value in freq.index:
-            freq = freq.drop(no_orcid_value)
-
-        if freq.empty:
-            return no_orcid_value
-        else:
-            return freq.idxmax()
-
-    # 2) Group by UnifiedName → unify ORCID
-    best_orcid_per_name = (
-        df.groupby('UnifiedName')[orcid_col].agg(pick_most_frequent_orcid)
-    )
-    df['UnifiedOrcid'] = df['UnifiedName'].map(best_orcid_per_name)
+    # Group by ORCID, or by OpenAlex ID when there is none, and unify the name
+    has_orcid = df[orcid_col] != no_orcid_value
+    person = df[orcid_col].where(has_orcid, '')
+    if 'OpenAlexAuthorID' in df.columns:
+        person = person.where(has_orcid, df['OpenAlexAuthorID'].fillna(''))
+    identified = person != ''
+    best_name = df[identified].groupby(person[identified])[fullname_col].agg(pick_longest_name)
+    df['UnifiedName'] = df[fullname_col].where(~identified, person.map(best_name))
+    df['UnifiedOrcid'] = df[orcid_col]
 
     return df
 
@@ -152,7 +141,7 @@ def unify_author_fullname_and_orcid(
     if 'OpenAlexAuthorID' in final_df.columns:
         # Build mapping: orcid_norm -> number of distinct OA ids (excluding empty)
         counts = (
-            final_df.assign(__oa_nonempty=final_df['__OAshort'].astype(str).str.len() > 0)
+            final_df[final_df['__OAshort'] != '']
                     .groupby('__OrcidNorm')['__OAshort']
                     .nunique(dropna=True)
         )
