@@ -1,6 +1,8 @@
 import pandas as pd
 import re
 
+from .orcid_utils import NO_ORCID, extract_orcid, split_aligned
+
 
 def get_scopus_author_data(df_original: pd.DataFrame) -> pd.DataFrame:
     """
@@ -27,12 +29,11 @@ def get_scopus_author_data(df_original: pd.DataFrame) -> pd.DataFrame:
         if 'authors_id' in row and pd.notna(row['authors_id']):
             author_ids = [aid.strip() for aid in str(row['authors_id']).split(';') if str(aid).strip()]
 
-        # ORCID: extract only the ID if provided as a URL
-        orcids = []
-        if pd.notna(row.get('orcid')):
-            orcid_matches = re.findall(r'https?://orcid\.org/(\d{4}-\d{4}-\d{4}-\d{3}[\dX])',
-                                       str(row['orcid']).lower())
-            orcids = [m.upper() for m in orcid_matches]
+        # ORCID: one slot per author, empty if the author has none
+        orcids = [extract_orcid(o) for o in split_aligned(row.get('orcid'))]
+
+        # OpenAlex author IDs, also one slot per author
+        openalex_ids = split_aligned(row.get('author_id_openalex'))
 
         # Full names
         autores_full = []
@@ -91,9 +92,7 @@ def get_scopus_author_data(df_original: pd.DataFrame) -> pd.DataFrame:
                     researcher_id = value
                     break
             # ORCID
-            orcid = "NO ORCID"
-            if i < len(orcids):
-                orcid = orcids[i]
+            orcid = (orcids[i] if i < len(orcids) else '') or NO_ORCID
             # Scopus AuthorID
             author_id = ""
             if i < len(author_ids):
@@ -110,26 +109,11 @@ def get_scopus_author_data(df_original: pd.DataFrame) -> pd.DataFrame:
                 'CorrespondingAuthor': False,
                 'Orcid': orcid,
                 'ResearcherID': researcher_id,
-                'Email': ''
+                'Email': '',
+                'OpenAlexAuthorID': openalex_ids[i] if i < len(openalex_ids) else '',
+                'openalex_work_id': row.get('openalex_work_id', '')
             })
 
     df_autores = pd.DataFrame(datos_autores)
-
-    # Add OpenAlexAuthorID and openalex_work_id aligned by SR and AuthorOrder if present in df_original
-    try:
-        rows = []
-        for _, r in df_original.iterrows():
-            sr0 = r.get('SR')
-            work_id = r.get('openalex_work_id') if 'openalex_work_id' in df_original.columns else ''
-            oa_list = []
-            if 'author_id_openalex' in df_original.columns and pd.notna(r.get('author_id_openalex')):
-                oa_list = [a.strip() for a in str(r.get('author_id_openalex')).split(';') if str(a).strip()]
-            for i, _ in enumerate(str(r.get('author') or '').split('; ')):
-                rows.append({'SR': sr0, 'AuthorOrder': i+1, 'OpenAlexAuthorID': oa_list[i] if i < len(oa_list) else '', 'openalex_work_id': work_id})
-        if rows:
-            oa_df = pd.DataFrame(rows)
-            df_autores = df_autores.merge(oa_df, on=['SR','AuthorOrder'], how='left')
-    except Exception:
-        pass
 
     return df_autores

@@ -1,5 +1,7 @@
 import pandas as pd
-import re
+
+from .orcid_utils import NO_ORCID, fill_missing_orcid
+
 
 def enrich_wos_author_data(wos_authors: pd.DataFrame) -> pd.DataFrame:
     """
@@ -28,6 +30,12 @@ def enrich_wos_author_data(wos_authors: pd.DataFrame) -> pd.DataFrame:
         #print("No authors found excluding 'ANONYMOUS'.")
         return enriched_df
     
+    # Fill missing Orcid (same person only). It goes before step 3, which completes names by
+    # AuthorName and is not proof of identity
+    enriched_df['Orcid'] = fill_missing_orcid(authors_excl_anonymous).reindex(
+        enriched_df.index
+    ).fillna(NO_ORCID)
+
     # Step 2: Identify unique AuthorNames (excluding 'ANONYMOUS')
     unique_author_names = authors_excl_anonymous['AuthorName'].unique()
     
@@ -50,37 +58,6 @@ def enrich_wos_author_data(wos_authors: pd.DataFrame) -> pd.DataFrame:
             enriched_df.loc[condition_name_equals_fullname, 'AuthorFullName'] = most_common_fullname
             #print(f"Updated {count_equals} rows of AuthorFullName for AuthorName '{author}'")
         
-        # Step 3c: Determine the most common Orcid for this AuthorName
-        # Exclude 'NO ORCID' and empty entries
-        valid_orcids = author_rows[
-            (author_rows['Orcid'].str.upper() != 'NO ORCID') &
-            (author_rows['Orcid'].notnull()) &
-            (author_rows['Orcid'] != '')
-        ]['Orcid']
-        
-        if not valid_orcids.empty:
-            most_common_orcid = valid_orcids.value_counts().idxmax()
-            #print(f"AuthorName '{author}': Most common Orcid is '{most_common_orcid}'")
-        else:
-            most_common_orcid = ''
-            #print(f"AuthorName '{author}': No valid Orcid found.")
-        
-        # Step 3d: Fill missing Orcid entries with the most common Orcid
-        if most_common_orcid:
-            condition_orcid_missing = (
-                (enriched_df['AuthorName'] == author) &
-                ((enriched_df['Orcid'].str.upper() == 'NO ORCID') |
-                 (enriched_df['Orcid'] == '') |
-                 (enriched_df['Orcid'].isnull()))
-            )
-            rows_to_fill = condition_orcid_missing.sum()
-            if rows_to_fill > 0:
-                enriched_df.loc[condition_orcid_missing, 'Orcid'] = most_common_orcid
-                #print(f"Filled Orcid for {rows_to_fill} rows of AuthorName '{author}' with '{most_common_orcid}'.")
-        else:
-            #print(f"AuthorName '{author}': No Orcid to assign to missing entries.")
-            None
-    
     # Step 4: Ensure no trailing or leading spaces in 'AuthorName' and 'AuthorFullName'
     enriched_df['AuthorName'] = enriched_df['AuthorName'].astype(str).str.strip()
     enriched_df['AuthorFullName'] = enriched_df['AuthorFullName'].astype(str).str.strip()

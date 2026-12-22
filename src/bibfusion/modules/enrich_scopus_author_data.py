@@ -1,5 +1,7 @@
 import pandas as pd
 
+from .orcid_utils import fill_missing_orcid
+
 def enrich_scopus_author_data(scopus_authors: pd.DataFrame) -> pd.DataFrame:
 
     df = scopus_authors.copy()
@@ -12,7 +14,13 @@ def enrich_scopus_author_data(scopus_authors: pd.DataFrame) -> pd.DataFrame:
         return scopus_authors
 
     # -----------------------------
-    # 2. Most common FullName by AuthorName
+    # 2. Fill missing Orcid (same person only)
+    #    Before step 3, which completes names by AuthorName and is not proof of identity
+    # -----------------------------
+    df["Orcid"] = fill_missing_orcid(df)
+
+    # -----------------------------
+    # 3. Most common FullName by AuthorName
     # -----------------------------
     most_common_fullname = (
         df.groupby("AuthorName")["AuthorFullName"]
@@ -27,35 +35,7 @@ def enrich_scopus_author_data(scopus_authors: pd.DataFrame) -> pd.DataFrame:
     )
 
     # -----------------------------
-    # 3. Most common Orcid by AuthorName (valid)
-    # -----------------------------
-    valid_mask = (
-        df["Orcid"].notna() &
-        (df["Orcid"] != "") &
-        (df["Orcid"].str.upper() != "NO ORCID")
-    )
-
-    most_common_orcid = (
-        df[valid_mask]
-        .groupby("AuthorName")["Orcid"]
-        .agg(lambda x: x.value_counts().idxmax())
-    )
-
-    # -----------------------------
-    # 4. Fill missing Orcid
-    # -----------------------------
-    missing_mask = (
-        df["Orcid"].isna() |
-        (df["Orcid"] == "") |
-        (df["Orcid"].str.upper() == "NO ORCID")
-    )
-
-    df.loc[missing_mask, "Orcid"] = (
-        df.loc[missing_mask, "AuthorName"].map(most_common_orcid)
-    )
-
-    # -----------------------------
-    # 5. Strip final
+    # 4. Strip final
     # -----------------------------
     df["AuthorName"] = df["AuthorName"].astype(str).str.strip()
     df["AuthorFullName"] = df["AuthorFullName"].astype(str).str.strip()

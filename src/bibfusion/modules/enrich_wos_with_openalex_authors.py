@@ -5,6 +5,8 @@ import unicodedata
 import pandas as pd
 import requests
 
+from .orcid_utils import join_aligned
+
 
 def _clean_doi(doi: str) -> Optional[str]:
     if not isinstance(doi, str):
@@ -111,7 +113,7 @@ def enrich_wos_with_openalex_authors(
                 orcid = author.get('orcid') or ''
                 orcids.append(orcid if orcid else 'NO ORCID')
 
-        author_ids_str = _join_semicolon(author_ids) if author_ids else pd.NA
+        author_ids_str = join_aligned(author_ids) or pd.NA
         df.at[idx, 'author_id_openalex'] = author_ids_str
 
         if not only_ids:

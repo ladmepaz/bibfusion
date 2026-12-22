@@ -1,5 +1,9 @@
 import pandas as pd
 import re
+
+from .orcid_utils import match_orcids_by_name, split_aligned
+
+
 def get_wos_author_data(wos_df_3: pd.DataFrame) -> pd.DataFrame:
     """
     Extracts and aligns author, affiliation, corresponding author, ORCID, ResearcherID, and email information from the wos_df_3 dataframe
@@ -130,11 +134,15 @@ def get_wos_author_data(wos_df_3: pd.DataFrame) -> pd.DataFrame:
             'affiliations': row['affiliations'],
             'reprint_address': row['reprint_address'],
             'orcid': row['orcid'],
+            'author_id_openalex': row['author_id_openalex'],
+            'openalex_work_id': row['openalex_work_id'],
+            'article_row': row.name,
             'researcher_id_number': row['researcher_id_number'],
             'email_address': row['email_address']
         })
 
-    # Apply the function
+    # Apply the function (unique index: 'article_row' identifies each article)
+    wos_authors = wos_authors.reset_index(drop=True)
     author_rows = wos_authors.apply(assign_author_order, axis=1)
     authors_df = pd.concat(author_rows.tolist(), ignore_index=True)
     
@@ -294,94 +302,25 @@ def get_wos_author_data(wos_df_3: pd.DataFrame) -> pd.DataFrame:
         if author_name_key == corresponding_author_key:
             authors_df.at[idx, 'CorrespondingAuthor'] = True
 
-    # Step 14: Parse 'orcid' to extract ORCID IDs and map to authors
-    def parse_orcid_ids(oi_entry):
-        """
-        Parses the 'orcid' entry to extract a list of dictionaries with 'AuthorFullName' and 'Orcid'.
-        """
-        orcid_list = []
-        if not oi_entry:
-            return orcid_list
-
-        # Split entries by semicolon
-        entries = [entry.strip() for entry in oi_entry.split(';') if entry.strip()]
-        for entry in entries:
-            # Split into name and ORCID ID
-            if '/' in entry:
-                name_part, orcid_part = entry.rsplit('/', 1)
-                orcid = orcid_part.strip()
-                author_name = name_part.strip()
-                # Standardize author name to match with 'AuthorFullName'
-                author_name_std = standardize_author_fullname(author_name)
-                orcid_list.append({
-                    'AuthorFullName': author_name_std,
-                    'Orcid': orcid
-                })
-        return orcid_list
-
-    # Apply 'parse_orcid_ids' to each row to get a list of ORCID IDs per article
-    authors_df['OrcidList'] = authors_df['orcid'].apply(parse_orcid_ids)
-
-    # Assign ORCID IDs to authors
-    def split_orcid_field(orcid_field):
-        # Split by semicolon and remove spaces
-        return [entry.strip() for entry in orcid_field.split(';') if entry.strip()]
-
-    def extract_orcid_mapping(orcid_field):
-        """
-        Returns a list with ORCID per author in order. If an author does not have an ORCID, '' is placed.
-        """
-        entries = split_orcid_field(orcid_field)
-        result = []
-        for entry in entries:
-            if '/' in entry:
-                parts = entry.split('/')
-                if len(parts) >= 2:
-                    result.append(parts[-1])  # ORCID
-                else:
-                    result.append('')
-            else:
-                result.append('')  # No ORCID
-        return result
-    # Assign ORCID to each individual author
-    def assign_orcid(row):
-        orcid_list = extract_orcid_mapping(row['orcid'])
-        index = row['AuthorOrder'] - 1
-        if index < len(orcid_list):
-            return orcid_list[int(index)]
-        else:
-            return ''
-
-    authors_df['Orcid'] = authors_df.apply(assign_orcid, axis=1)
+    # Step 14: Assign each ORCID to its author, article by article
+    orcid_by_index = {}
+    for _, group in authors_df.groupby('article_row'):
+        # Some authors may have been removed above: keep the original positions
+        names = [''] * int(group['AuthorOrder'].max())
+        for order, full_name in zip(group['AuthorOrder'], group['AuthorFullName']):
+            names[int(order) - 1] = full_name
+        orcids = match_orcids_by_name(names, group['orcid'].iloc[0])
+        for idx, order in zip(group.index, group['AuthorOrder']):
+            orcid_by_index[idx] = orcids[int(order) - 1]
+    authors_df['Orcid'] = authors_df.index.map(orcid_by_index)
 
     # Step 15: Map OpenAlex Author IDs per author order and attach work ID
-    def split_semicolon_list(val: str):
-        if not isinstance(val, str):
-            return []
-        return [p.strip() for p in val.split(';') if p.strip()]
-
-    # Build SR -> list(OpenAlex Author IDs) mapping and SR -> work_id mapping
-    sr_to_author_ids = dict(zip(
-        wos_authors['SR'],
-        wos_authors['author_id_openalex'].astype(str).apply(split_semicolon_list)
-    ))
-    sr_to_work_id = dict(zip(
-        wos_authors['SR'],
-        wos_authors['openalex_work_id'].astype(str)
-    ))
-
     def assign_openalex_author_id(row):
-        lst = sr_to_author_ids.get(row['SR'], [])
-        try:
-            idx = int(row['AuthorOrder']) - 1
-        except Exception:
-            idx = -1
-        if idx is not None and 0 <= idx < len(lst):
-            return lst[idx]
-        return ''
+        ids = split_aligned(row['author_id_openalex'])
+        idx = int(row['AuthorOrder']) - 1
+        return ids[idx] if idx < len(ids) else ''
 
     authors_df['OpenAlexAuthorID'] = authors_df.apply(assign_openalex_author_id, axis=1)
-    authors_df['openalex_work_id'] = authors_df['SR'].map(sr_to_work_id)
 
     # Step 15b: Reorder columns to place 'openalex_work_id' next to 'SR' if present
     def reorder_columns(df_in: pd.DataFrame) -> pd.DataFrame:
@@ -398,18 +337,6 @@ def get_wos_author_data(wos_df_3: pd.DataFrame) -> pd.DataFrame:
         return df_in[cols]
 
     authors_df = reorder_columns(authors_df)
-
-    # def get_author_orcid(row):
-    #     # Standardize the author's full name
-    #     author_full_name_std = standardize_name_for_matching(row['AuthorFullName'])
-    #     # Match the author's full name with the ORCID list
-    #     for orcid_entry in row['OrcidList']:
-    #         orcid_name_std = standardize_name_for_matching(orcid_entry['AuthorFullName'])
-    #         if author_full_name_std == orcid_name_std:
-    #             return orcid_entry['Orcid']
-    #     return ''
-
-    # authors_df['Orcid'] = authors_df.apply(get_author_orcid, axis=1)
 
     # Step 15: Parse 'researcher_id_number' to extract ResearcherIDs and map to authors
     def parse_researcher_ids(ri_entry):
@@ -619,7 +546,7 @@ def get_wos_author_data(wos_df_3: pd.DataFrame) -> pd.DataFrame:
 
     # Step 17: Drop unnecessary columns and reset index
     authors_df = authors_df.drop(columns=['affiliations', 'AffiliationsList', 'reprint_address', 'CorrespondingAuthorName', 'orcid',
-                                          'OrcidList', 'researcher_id_number', 'ResearcherIDList', 'email_address']).reset_index(drop=True)
+                                          'author_id_openalex', 'article_row', 'researcher_id_number', 'ResearcherIDList', 'email_address']).reset_index(drop=True)
 
     # Step 18: Select relevant columns (include OpenAlex IDs and place work_id next to SR)
     cols_final = [

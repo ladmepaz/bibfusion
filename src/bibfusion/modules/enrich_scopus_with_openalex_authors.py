@@ -5,6 +5,8 @@ from typing import Optional, List
 import pandas as pd
 import requests
 
+from .orcid_utils import join_aligned
+
 
 def _ascii_upper(text: str) -> str:
     if not isinstance(text, str):
@@ -56,6 +58,10 @@ def enrich_scopus_with_openalex_authors(
 
     df = scopus_df.copy()
 
+    # Scopus exports have no 'orcid' column: create it so the OpenAlex ORCIDs are kept
+    if replace and not only_ids and 'orcid' not in df.columns:
+        df['orcid'] = pd.Series(pd.NA, index=df.index, dtype=object)
+
     # Ensure output columns exist
     for col in ['author_id_openalex', 'openalex_work_id']:
         if col not in df.columns:
@@ -100,7 +106,7 @@ def enrich_scopus_with_openalex_authors(
                 orcid = author.get('orcid') or ''
                 orcids.append(orcid if orcid else 'NO ORCID')
 
-        df.at[idx, 'author_id_openalex'] = _join_semicolon(author_ids) if author_ids else pd.NA
+        df.at[idx, 'author_id_openalex'] = join_aligned(author_ids) or pd.NA
         df.at[idx, 'openalex_work_id'] = work_id if work_id else pd.NA
 
         if not only_ids and replace and names:
@@ -111,7 +117,7 @@ def enrich_scopus_with_openalex_authors(
                 names_str = _join_semicolon(names)
                 df.at[idx, 'author_full_names'] = _ascii_upper(names_str) if uppercase_ascii else names_str
             # Replace orcid
-            if 'orcid' in df.columns and orcids:
+            if orcids:
                 if keep_raw and 'orcid_raw' not in df.columns:
                     df['orcid_raw'] = df['orcid']
                 df.at[idx, 'orcid'] = _join_semicolon(orcids)
