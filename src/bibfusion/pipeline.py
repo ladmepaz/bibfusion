@@ -39,12 +39,14 @@ from .modules import resolve_duplicate_sourceids # Resolves duplicate source IDs
 from .modules import add_year_and_scimago_info # Adds year and Scimago info to scimagodb
 from .modules import merge_all_entities  # Merge WoS + Scopus entities into consolidated All_* CSVs
 from .modules import consolidate_authors  # Consolidate authors into person-level identities
+from .modules.canonical_ids import run as canonicalize_ids  # Canonical cited-work IDs (issue #84)
 
 # ============================
 # utils
 # ============================
 
 import os
+import shutil
 import time
 import pandas as pd
 
@@ -411,6 +413,12 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
                 all_dir = os.path.join(base_dir_w, 'all_data_wos_scopus')
                 merge_all_entities(wos_output_dir, scopus_output_dir, all_dir)
                 print("20. All_* (WoS+Scopus) generated in 'all_data_wos_scopus'")
+                canon_dir = all_dir + "_canonical"
+                canonicalize_ids(all_dir, canon_dir)
+                for name in os.listdir(all_dir):
+                    if name.startswith("All_") and name.endswith(".csv") and not os.path.exists(os.path.join(canon_dir, name)):
+                        shutil.copy(os.path.join(all_dir, name), canon_dir)
+                print("21. Canonical IDs written to 'all_data_wos_scopus_canonical'")
         except Exception as e:
             raise print(f"[WARN] Failed to merge WoS+Scopus: {e}")
 
