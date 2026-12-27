@@ -6,6 +6,7 @@ from .modules import wos_txt_to_df  # Converts WoS .txt files to DataFrame
 from .modules import get_wos_references  # Extracts bibliographic references from WoS
 from .modules import merge_wos_ref  # Merges WoS references (multiple sources or duplicates)
 from .modules import get_wos_author_data  # Gets author data from WoS
+from .modules.author_affiliations import build_author_affiliation_edges  # All the affiliations of each author
 from .modules import enrich_wos_author_data  # Enriches WoS author data
 from .modules import get_article_entity  # Gets article entity from WoS
 from .modules import enrich_references_with_openalex # General reference enrichment with OpenAlex
@@ -37,6 +38,7 @@ from .modules import aggregate_sr_and_attach_scimago_ids # Aggregates SR and att
 from .modules import fill_missing_issn_eissn_with_scimago # Fills missing ISSN/EISSN with Scimago
 from .modules import resolve_duplicate_sourceids # Resolves duplicate source IDs in WoS
 from .modules import add_year_and_scimago_info # Adds year and Scimago info to scimagodb
+from .modules.journal_matching import complete_journal_abbr, journals_to_review  # Journals without abbreviation
 from .modules import merge_all_entities  # Merge WoS + Scopus entities into consolidated All_* CSVs
 from .modules import consolidate_authors  # Consolidate authors into person-level identities
 from .modules.canonical_ids import run as canonicalize_ids, copy_unchanged_tables  # Canonical cited-work IDs (issue #84)
@@ -142,7 +144,7 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         section("Web of Science")
         
         # Dataframe	
-        wos_df = wos_txt_to_df(path_wos)
+        wos_df = wos_txt_to_df(path_wos, path_country)
         wos_df.to_csv(os.path.join(output_dir, "1_temp_wos_df.csv"), index=False)
         done("File read", count(len(wos_df), "record"))
         
@@ -209,7 +211,10 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         # scimago_raw = pd.read_csv(os.path.join(output_dir,'6_temp_scimago_raw.csv'))
         done("Duplicate journals resolved", count(len(journal), "journal"))
         
+        journals_to_review(wos_df_6, scimago).to_csv(os.path.join(output_dir,'journals_to_review.csv'), index=False)
+        
         scimagodb = add_year_and_scimago_info(scimago_raw, wos_df_3, scimago)
+        scimagodb = complete_journal_abbr(scimagodb, journal)
         scimagodb.to_csv(os.path.join(output_dir,'scimagodb.csv'), index=False)
         # scimagodb = pd.read_csv(os.path.join(output_dir,'scimagodb.csv'))
 
@@ -224,6 +229,11 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         # wos_author_raw = pd.read_csv(os.path.join(output_dir,'7_temp_wos_author_raw.csv'))
         done("Authors extracted")
         
+        # All the affiliations of each author
+        author_affiliation_edges = build_author_affiliation_edges(wos_author_raw, wos_df_3)
+        author_affiliation_edges.to_csv(os.path.join(output_dir,'AuthorAffiliationEdge.csv'), index=False)
+        done("Affiliations of each author listed", count(len(author_affiliation_edges), "affiliation"))
+
         # Enrich author data
         wos_author_enriched = enrich_wos_author_data(wos_author_raw)
         wos_author_enriched.to_csv(os.path.join(output_dir,'8_temp_wos_author_enriched.csv'), index=False)
@@ -288,7 +298,7 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         scimago = pd.read_csv(path_scimago)
         
         # Dataframe
-        scopus_df = scopus_csv_to_df(path_scopus, scimago)
+        scopus_df = scopus_csv_to_df(path_scopus, scimago, path_country=path_country)
         scopus_df.to_csv(os.path.join(output_dir,'1_temp_scopus_df.csv'), index=False)
         # scopus_df = pd.read_csv(os.path.join(output_dir,'1_temp_scopus_df.csv'))
         done("File read", count(len(scopus_df), "record"))
@@ -350,21 +360,6 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         # scopus_df_3 = pd.read_csv(os.path.join(output_dir,'7_temp_scopus_df_3.csv'))
         done("Author names completed")
 
-        # Extract country from affiliations (similar to WoS)
-        def _extract_country_from_aff(aff_str: str) -> str:
-            if not isinstance(aff_str, str) or not aff_str.strip():
-                return ''
-            parts = [p.strip() for p in aff_str.split(';') if p.strip()]
-            countries = []
-            for p in parts:
-                segs = [s.strip() for s in p.split(',') if s.strip()]
-                if segs:
-                    countries.append(segs[-1].upper())
-            return '; '.join(countries)
-
-        if 'affiliations' in scopus_df_3.columns:
-            scopus_df_3['country'] = scopus_df_3['affiliations'].apply(_extract_country_from_aff)
-
         # Article Dataframe
         article = scopus_get_article_entity(scopus_df_3)
         article.to_csv(os.path.join(output_dir,'Article.csv'), index=False)
@@ -414,7 +409,9 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         scimago['year'] = scimago['year'].dropna().astype(int).astype(str).reindex(scimago.index)
 
         # Enrich with Scimago
+        journals_to_review(scopus_df_6, scimago).to_csv(os.path.join(output_dir,'journals_to_review.csv'), index=False)
         scimagodb = add_year_and_scimago_info(scimago_raw, scopus_df_3, scimago)
+        scimagodb = complete_journal_abbr(scimagodb, journal)
         scimagodb.to_csv(os.path.join(output_dir,'scimagodb.csv'), index=False)
         done("Scimago metrics added")
 

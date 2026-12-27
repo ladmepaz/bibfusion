@@ -82,7 +82,7 @@ def match_orcids_by_name(names, orcid_field) -> list:
     for person, orcid in pending:
         if orcid in result:
             continue
-        similar = [i for i, name in enumerate(names) if _compatible(name, person)]
+        similar = [i for i, name in enumerate(names) if compatible_names(name, person)]
         if len(similar) == 1 and not result[similar[0]]:
             result[similar[0]] = orcid
     return result
@@ -139,7 +139,7 @@ def _name_tokens(name) -> list:
     return re.findall(r'[^\W\d_]+', _normalize(name))
 
 
-def _compatible(name_a, name_b) -> bool:
+def compatible_names(name_a, name_b) -> bool:
     """Same surname ('Surname, Names') and given names where one can abbreviate the other."""
     if ',' not in str(name_a) or ',' not in str(name_b):
         return False

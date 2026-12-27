@@ -1,117 +1,88 @@
-import pandas as pd
+import datetime
 import re
 
-def extract_first_author(cr_ref):
-    """
-    Extracts the first author from a cited reference string.
-    Handles both standard authors and anonymized entries like '[ANONYMOUS]'.
-    
-    Parameters:
-    ----------
-    cr_ref : str
-        A single cited reference string.
-    
-    Returns:
-    -------
-    str
-        The first author extracted from the reference, or '-' if not found or invalid type.
-    """
-    if not isinstance(cr_ref, str):
-        return '-'  # Return a default value for non-string entries
-    
-    # Use regex to capture everything before the first comma
-    match = re.match(r'\s*([^,]+),', cr_ref)
-    if match:
-        return match.group(1).strip()
-    else:
-        # If no comma is found, attempt to return the entire string as author
-        # or assign '-' if the string is empty or invalid
-        return cr_ref.strip() if cr_ref.strip() else '-'
+import pandas as pd
 
-def clean_author(author):
-    """
-    Cleans the author string by removing dots and square brackets.
-    
-    Parameters:
-    ----------
-    author : str
-        The author string to be cleaned.
-    
-    Returns:
-    -------
-    str
-        The cleaned author string.
-    """
-    if not isinstance(author, str):
-        return '-'  # Return a default value for non-string entries
-    
-    # Remove dots
-    author = author.replace('.', '')
-    
-    # Remove square brackets
-    author = author.replace('[', '').replace(']', '')
-    
-    # Remove any extra whitespace
-    author = author.strip()
-    
-    return author if author else '-'
+# Reasons to review a source title, in 'source_title_flag'
+NO_TITLE = 'NO_TITLE'                      # the reference has no title, or what is there is not one
+BRACKETS_CLEANED = 'BRACKETS_CLEANED'      # '[ADVERTISING RESEARCH, <Korean title>]'
+IDENTIFIER_REMOVED = 'IDENTIFIER_REMOVED'  # '01286 IFPRI': number of a report or working paper
 
-def extract_year(cr_ref):
-    """
-    Extracts the publication year from a cited reference string.
-    
-    Parameters:
-    ----------
-    cr_ref : str
-        A single cited reference string.
-    
-    Returns:
-    -------
-    str
-        The publication year extracted from the reference, or '-' if not found.
-    """
-    if not isinstance(cr_ref, str):
-        return '-'  # Return a default value for non-string entries
-    
-    # Search for a 4-digit year between 1900 and 2099
-    match = re.search(r'\b(19|20)\d{2}\b', cr_ref)
-    if match:
-        return match.group(0)
-    else:
-        return pd.NA
+_NOT_A_TITLE = re.compile(r'(?:[VP]\d[\w.-]*|DOI\b.*|(?:ARTN|ARTICLE NO)\b.*|[\W\d_]*|NO TITLE CAPTURED)', re.IGNORECASE)
+# Not an identifier: a year ('2012 IEEE INT C'), a short ordinal ('21 CENTURY') or '1000 PLATEAUS'
+_IDENTIFIER = re.compile(r'(?!(?:1[5-9]|20)\d\d\s|100[01]\s)\d{3,}\s+(?=.*[^\W\d_]{2})')
 
-def extract_journal(cr_ref, year):
-    """
-    Extracts the journal name from a cited reference string.
-    
-    Parameters:
-    ----------
-    cr_ref : str
-        A single cited reference string.
-    year : str
-        The publication year extracted from the reference.
-    
-    Returns:
-    -------
-    str
-        The journal name extracted from the reference, or '-' if not found.
-    """
-    if not isinstance(cr_ref, str):
-        return '-'  # Return a default value for non-string entries
-    
-    # Split the reference by commas and strip whitespace
-    parts = [part.strip() for part in cr_ref.split(',')]
-    
-    if pd.notna(year):
-        # Assume the format: Author, Year, Journal, ...
-        if len(parts) >= 3:
-            return parts[2]
-    else:
-        # Assume the format: Author, Journal, ...
-        if len(parts) >= 2:
-            return parts[1]
 
-    return pd.NA  # Default if journal name not found
+def _split_reference(cr_ref):
+    """Splits by commas, but not inside brackets: '[ADVERTISING RESEARCH, <Korean title>]' is one part."""
+    parts, depth, part = [], 0, ''
+    for ch in cr_ref:
+        depth += (ch == '[') - (ch == ']')
+        if ch == ',' and depth <= 0:
+            parts.append(part.strip())
+            part = ''
+        else:
+            part += ch
+    if depth > 0:  # a bracket that never closes
+        return [p.strip() for p in cr_ref.split(',')]
+    return parts + [part.strip()]
+
+
+def _is_year(text):
+    return bool(re.fullmatch(r'\d{4}', text)) and 1400 <= int(text) <= datetime.date.today().year + 1
+
+
+def _clean_author(author):
+    author = re.sub(r'[.\[\]]', '', author).strip(' ,')
+    return author if author and author != 'NO TITLE CAPTURED' else 'ANONYMOUS'
+
+
+def _clean_source_title(raw):
+    """(source title, title for the SR, reason to review it)"""
+    title, flag = raw, pd.NA
+    if '[' in title or ']' in title:
+        pieces = [p.strip() for p in re.split(r'[\[\],]', title)]
+        pieces = [p for p in pieces if p]
+        # The transliterated or translated title, before the one in the original alphabet
+        title = next((p for p in pieces if re.search('[A-Za-z]', p)), pieces[0] if pieces else '')
+        flag = BRACKETS_CLEANED
+    if _NOT_A_TITLE.fullmatch(title):
+        return pd.NA, pd.NA, NO_TITLE
+    # Newspapers carry the day after several spaces: 'ECONOMIST       0311'
+    title, sr_title = re.sub(r'\s{2,}\d{4}$', '', title), title
+    identifier = _IDENTIFIER.match(title)
+    if identifier:
+        # The SR keeps the number: it tells apart the reports of an author in the same year
+        return title[identifier.end():], sr_title, IDENTIFIER_REMOVED
+    return title, sr_title, flag
+
+
+def parse_wos_reference(cr_ref):
+    """
+    Reads 'AUTHOR, YEAR, SOURCE, VOLUME, PAGE, DOI', where any part may be missing.
+
+    Returns a dict with 'authors', 'year', 'source_title', 'source_title_flag' and 'sr_title'
+    (the title used in the SR), or None if the reference identifies no work.
+    """
+    if not isinstance(cr_ref, str) or not cr_ref.strip():
+        return None
+    parts = _split_reference(cr_ref)
+    if _is_year(parts[0]):  # without author: '1990, FED REG, V55, P9210'
+        parts.insert(0, '')
+    author, rest = _clean_author(parts[0]), [p for p in parts[1:] if p]
+
+    year = rest.pop(0) if rest and _is_year(rest[0]) else pd.NA
+    raw_title = rest[0] if rest else ''
+    title, sr_title, flag = _clean_source_title(raw_title)
+    if pd.isna(year):
+        # 'WORLD 2013 ICT FACTS'. The DOI is not used: its numbers are often not the year
+        in_title = re.search(r'\b(?:19|20)\d{2}\b', re.sub(r'\bDOI\b.*', '', raw_title))
+        year = in_title.group(0) if in_title else pd.NA
+
+    if author == 'ANONYMOUS' and pd.isna(title) and pd.isna(extract_doi(cr_ref)):
+        return None
+    return {'authors': author, 'year': year, 'source_title': title, 'source_title_flag': flag, 'sr_title': sr_title}
+
 
 def extract_doi(cr_ref):
     """
@@ -151,27 +122,24 @@ def extract_doi(cr_ref):
 
 def get_wos_references(wos_df_1):
     """
-    Processes the WoS DataFrame to extract cited references with the first author, publication year, journal name, and DOI.
-    Selects only the 'source_title' and 'references' columns, splits the 'references' strings by '; ',
-    extracts the first author, cleans the 'authors' column by removing dots and brackets,
-    extracts the publication year, extracts the journal name, extracts the DOI, and structures the data accordingly.
-    Removes rows where all of CR_ref, authors, year, source_title, and doi are '-'.
-    Creates a new column 'SR_ref' by concatenating 'authors', 'year', and 'source_title'.
-    
+    Extracts the cited references of the WoS articles.
+
     Parameters:
     ----------
     wos_df_1 : pd.DataFrame
-        The input DataFrame containing WoS data with multiple columns, including 'source_title' and 'references'.
-    
+        WoS articles, with 'SR', 'source_title' and 'references' (separated by '; ').
+
     Returns:
     -------
-    pd.DataFrame
-        A new DataFrame containing 'source_title', 'CR_ref', 'authors', 'year', 'source_title', 'doi', and 'SR_ref' columns, with 'authors' cleaned.
-    
+    tuple of pd.DataFrame
+        - One row per reference: 'source_title', 'CR_ref', 'authors', 'year', 'doi', 'SR_ref' and
+          'source_title_flag' (why the title should be reviewed, or NA).
+        - Citations: 'SR' of the article and 'SR_ref' of the reference.
+
     Raises:
     ------
     ValueError
-        If the input DataFrame does not contain the required 'source_title' and 'references' columns.
+        If the input DataFrame does not contain the required columns.
     """
     required_columns = ['source_title', 'references', 'SR']
     
@@ -198,38 +166,22 @@ def get_wos_references(wos_df_1):
     # Remove any leading/trailing whitespace from 'CR_ref'
     wos_exploded_df['CR_ref'] = wos_exploded_df['CR_ref'].str.strip()
 
-    # Replace empty 'CR_ref' entries with pd.NA to indicate missing references
-    wos_exploded_df['CR_ref'] = wos_exploded_df['CR_ref'].replace('', pd.NA)
+    # Records without references, and references that identify no work, are left out
+    parsed = wos_exploded_df['CR_ref'].map(parse_wos_reference)
+    wos_exploded_df = wos_exploded_df[parsed.notna()].reset_index(drop=True)
+    parsed = parsed.dropna().tolist()
+    for col in ['authors', 'year', 'source_title', 'source_title_flag', 'sr_title']:
+        wos_exploded_df[col] = pd.Series([p[col] for p in parsed], dtype=object)
 
-    # Apply the 'extract_first_author' function to create the 'authors' column
-    wos_exploded_df['authors'] = wos_exploded_df['CR_ref'].apply(extract_first_author)
-    
-    # Clean the 'authors' column by removing dots and brackets
-    wos_exploded_df['authors'] = wos_exploded_df['authors'].apply(clean_author)
-    
-    # Apply the 'extract_year' function to create the 'year' column
-    wos_exploded_df['year'] = wos_exploded_df['CR_ref'].apply(extract_year)
-    
-    # Apply the 'extract_journal' function to create the 'source_title' column
-    wos_exploded_df['source_title'] = wos_exploded_df.apply(lambda row: extract_journal(row['CR_ref'], row['year']), axis=1)
-    
     # Apply the 'extract_doi' function to create the 'doi' column
     wos_exploded_df['doi'] = wos_exploded_df['CR_ref'].apply(extract_doi)
 
-    # Remove rows where all of CR_ref, authors, year, source_title, and doi are pd.NA
-    wos_exploded_df = wos_exploded_df[~(wos_exploded_df[['CR_ref', 'authors', 'year', 'source_title', 'doi']] == pd.NA).all(axis=1)]
+    # Create 'SR_ref' by concatenating 'authors', 'year' and the title
+    wos_exploded_df['SR_ref'] = [
+        ', '.join('' if pd.isna(p[k]) else p[k] for k in ('authors', 'year', 'sr_title')) for p in parsed
+    ]
 
-    # Create 'SR_ref' by concatenating 'authors', 'year', and 'source_title'
-    wos_exploded_df['SR_ref'] = (
-    wos_exploded_df[['authors', 'year', 'source_title']]
-    .fillna('')
-    .astype(str)
-    .agg(', '.join, axis=1)
-)
-
-    
-    # Select and return only the 'source_title', 'CR_ref', 'authors', 'year', 'references', 'doi', and 'SR_ref' columns
-    final_df = wos_exploded_df[['source_title', 'CR_ref', 'authors', 'year', 'doi', 'SR_ref']].copy()
+    final_df = wos_exploded_df[['source_title', 'CR_ref', 'authors', 'year', 'doi', 'SR_ref', 'source_title_flag']].copy()
     wos_citation = wos_exploded_df[['SR', 'SR_ref']].copy()
     
     return final_df, wos_citation

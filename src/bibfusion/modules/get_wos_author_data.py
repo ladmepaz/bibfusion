@@ -1,6 +1,7 @@
 import pandas as pd
 import re
 
+from .author_affiliations import affiliations_of_author
 from .orcid_utils import match_orcids_by_name, split_aligned
 
 
@@ -143,6 +144,9 @@ def get_wos_author_data(wos_df_3: pd.DataFrame) -> pd.DataFrame:
 
     # Apply the function (unique index: 'article_row' identifies each article)
     wos_authors = wos_authors.reset_index(drop=True)
+    wos_affiliation_data = wos_df_cleaned.reindex(
+        columns=['ismainarticle', 'affiliations', 'affiliations_openalex', 'affiliation_2']
+    ).reset_index(drop=True)
     author_rows = wos_authors.apply(assign_author_order, axis=1)
     authors_df = pd.concat(author_rows.tolist(), ignore_index=True)
     
@@ -200,49 +204,18 @@ def get_wos_author_data(wos_df_3: pd.DataFrame) -> pd.DataFrame:
     # Remove leading and trailing whitespace from 'AuthorName' again
     authors_df['AuthorName'] = authors_df['AuthorName'].str.strip()
 
-    # Step 11: Parse 'affiliations' to extract affiliations
-    def parse_affiliations(c1_entry):
-        """
-        Parses the 'affiliations' entry to extract a list of dictionaries with 'AuthorFullName' and 'Affiliation'.
-        """
-        affiliations = []
-        if not c1_entry:
-            return affiliations
+    # Steps 11 and 12: affiliations of each author. 'Affiliation' is the first one
+    articles = wos_affiliation_data.to_dict('index')
+    sizes = authors_df.groupby('article_row')['AuthorOrder'].max()
+    affiliations = [
+        affiliations_of_author(name, articles[row], sizes[row])[0]
+        for name, row in zip(authors_df['AuthorFullName'], authors_df['article_row'])
+    ]
+    authors_df['Affiliation'] = [places[0] if places else '' for places in affiliations]
+    authors_df['AffiliationsAll'] = ['; '.join(places) for places in affiliations]
 
-        # Use regex to find all occurrences of [Author Name] Affiliation
-        pattern = r'\[([^\]]+)\]\s*([^\[]*)'
-        matches = re.findall(pattern, c1_entry)
-
-        for author_names, affiliation in matches:
-            # Split multiple author names inside the brackets by ';'
-            author_names_list = [name.strip() for name in author_names.split(';') if name.strip()]
-            for author_name in author_names_list:
-                # Standardize author name to match with 'AuthorFullName'
-                author_name_std = standardize_author_fullname(author_name)
-                affiliations.append({
-                    'AuthorFullName': author_name_std,
-                    'Affiliation': affiliation.strip()
-                })
-        return affiliations
-
-    # Apply 'parse_affiliations' to each row to get a list of affiliations per article
-    authors_df['AffiliationsList'] = authors_df['affiliations'].apply(parse_affiliations)
-
-    # Step 12: Map affiliations to authors (with standardization)
     def standardize_name_for_matching(name):
         return re.sub(r'\s+', ' ', name.replace(',', '').lower().strip())
-
-    def get_author_affiliation(row):
-        # Standardize the author's full name
-        author_full_name_std = standardize_name_for_matching(row['AuthorFullName'])
-        # Match the author's full name with the affiliations
-        for affiliation in row['AffiliationsList']:
-            affiliation_name_std = standardize_name_for_matching(affiliation['AuthorFullName'])
-            if author_full_name_std == affiliation_name_std:
-                return affiliation['Affiliation']
-        return ''
-
-    authors_df['Affiliation'] = authors_df.apply(get_author_affiliation, axis=1)
 
     # Step 13: Identify the corresponding author based on 'reprint_address' column
     def parse_corresponding_author(rp_entry):
@@ -545,12 +518,12 @@ def get_wos_author_data(wos_df_3: pd.DataFrame) -> pd.DataFrame:
     #authors_df['Email'] = authors_df.apply(assign_emails_improved)), axis=1)
 
     # Step 17: Drop unnecessary columns and reset index
-    authors_df = authors_df.drop(columns=['affiliations', 'AffiliationsList', 'reprint_address', 'CorrespondingAuthorName', 'orcid',
+    authors_df = authors_df.drop(columns=['affiliations', 'reprint_address', 'CorrespondingAuthorName', 'orcid',
                                           'author_id_openalex', 'article_row', 'researcher_id_number', 'ResearcherIDList', 'email_address']).reset_index(drop=True)
 
     # Step 18: Select relevant columns (include OpenAlex IDs and place work_id next to SR)
     cols_final = [
-        'SR', 'openalex_work_id', 'AuthorOrder', 'AuthorName', 'AuthorFullName', 'Affiliation',
+        'SR', 'openalex_work_id', 'AuthorOrder', 'AuthorName', 'AuthorFullName', 'Affiliation', 'AffiliationsAll',
         'CorrespondingAuthor', 'OpenAlexAuthorID', 'Orcid', 'ResearcherID', 'Email'
     ]
     # Keep only columns that exist to avoid KeyError if some fields are missing

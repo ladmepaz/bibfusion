@@ -1,12 +1,12 @@
 import pandas as pd
 import re
 import unicodedata
-from rapidfuzz import process, fuzz
-import os
 
 from .. import messages
+from .countries import get_finder
+from .journal_matching import get_index
 
-def scopus_csv_to_df(file_path, scimago, score_cutoff=85):
+def scopus_csv_to_df(file_path, scimago, path_country=None):
     """
     Reads a Scopus CSV file and:
       - normalizes column names,
@@ -87,40 +87,14 @@ def scopus_csv_to_df(file_path, scimago, score_cutoff=85):
             'source_title': 'journal'
         }, inplace=True)
 
-        # --- Crear abbreviated_source_title usando Scimago ---
+        # --- Journal abbreviation of Scimago, the same as in the references ---
         if 'journal' in df.columns:
-            # Me quedo con la primera ocurrencia de cada Title en Scimago
-            scimago_clean = scimago.drop_duplicates(subset='Title', keep='first')
-            scimago_titles = scimago_clean['Title'].astype(str).tolist()
-            scimago_abbrs = scimago_clean.set_index('Title')['journal_abbr']
-
-            abbreviated_list = []
-            for journal in df['journal']:
-                if pd.isna(journal):
-                    abbreviated_list.append('')
-                    continue
-
-                match = process.extractOne(
-                    journal,
-                    scimago_titles,
-                    scorer=fuzz.WRatio,
-                    score_cutoff=score_cutoff
-                )
-                if match:
-                    matched_title = match[0]
-                    abbr_value = scimago_abbrs.get(matched_title, '')
-                    # Si aun así abbr_value es una serie (caso raro), tomo el primero
-                    if isinstance(abbr_value, pd.Series):
-                        abbr_value = abbr_value.iloc[0]
-                    # Normalizar: quitar espacios extra y puntos
-                    abbr_value = str(abbr_value).strip().replace('.', '')
-                    if abbr_value == 'nan':
-                        abbr_value = ''
-                    abbreviated_list.append(abbr_value)
-                else:
-                    abbreviated_list.append('')
-
-            df['abbreviated_source_title'] = abbreviated_list
+            index = get_index(scimago)
+            columns = df.reindex(columns=['journal', 'abbreviated_source_title', 'issn'])
+            df['abbreviated_source_title'] = [
+                index.label(index.find(name, abbreviation, issn, issn_first=True)[0], name)
+                for name, abbreviation, issn in columns.itertuples(index=False)
+            ]
         # --- Final renames for clarity ---
         df.rename(columns={
             'abbreviated_source_title': 'source_title',
@@ -168,61 +142,10 @@ def scopus_csv_to_df(file_path, scimago, score_cutoff=85):
             .str.strip(' ,')
         )
 
-        # --- Derive 'country' from 'affiliations' (similar a WoS) ---
-        def load_country_map():
-            country_map = {}
-            try:
-                repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-                country_csv = os.path.join(repo_root, 'tests', 'files', 'country.csv')
-                if os.path.exists(country_csv):
-                    cdf = pd.read_csv(country_csv, sep=';')
-                    for name in cdf.get('Name', pd.Series(dtype=str)).astype(str):
-                        up = ascii_upper(name)
-                        if up:
-                            country_map[up] = up
-            except Exception:
-                country_map = {}
-            return country_map
-
-        country_map = load_country_map()
-        synonyms = {
-            'USA': 'UNITED STATES', 'U S A': 'UNITED STATES', 'UNITED STATES OF AMERICA': 'UNITED STATES',
-            'U ARAB EMIR': 'UNITED ARAB EMIRATES', 'UNITED ARAB EMIR': 'UNITED ARAB EMIRATES',
-            'PEOPLES R CHINA': 'CHINA', 'PEOPLES REPUBLIC OF CHINA': 'CHINA', 'P R CHINA': 'CHINA',
-            'ENGLAND': 'UNITED KINGDOM', 'SCOTLAND': 'UNITED KINGDOM', 'WALES': 'UNITED KINGDOM',
-            'NORTHERN IRELAND': 'UNITED KINGDOM',
-        }
-
-        def extract_countries(aff_str: str) -> str:
-            if not isinstance(aff_str, str) or not aff_str.strip():
-                return ''
-            s = aff_str.strip()
-            segs = [p for p in s.split(';') if p.strip()]
-            countries = []
-            for seg in segs:
-                parts = seg.rsplit(',', 1)
-                cand = parts[-1] if parts else seg
-                cand = ascii_upper(cand).rstrip('.')
-                cand = re.sub(r"\s+", " ", cand)
-                if re.search(r"\bUSA\b$", cand):
-                    norm = 'UNITED STATES'
-                else:
-                    m = re.search(r"([A-Z][A-Z ]+)$", cand)
-                    tail = m.group(1).strip() if m else cand
-                    norm = synonyms.get(tail) or country_map.get(tail)
-                    if not norm:
-                        last_tok = tail.split()[-1]
-                        norm = synonyms.get(last_tok) or country_map.get(last_tok)
-                    if not norm:
-                        norm = tail
-                countries.append(norm)
-            return '; '.join(countries) if countries else ''
-
-        try:
-            if 'affiliations' in df.columns:
-                df['country'] = df['affiliations'].apply(extract_countries)
-        except Exception:
-            df['country'] = ''
+        # --- Derive 'country' from 'affiliations' ---
+        finder = get_finder(path_country)
+        if 'affiliations' in df.columns and finder:
+            df['country'] = df['affiliations'].apply(finder.of_article)
 
         # --- Reorder to exact schema ---
         desired_order = [
