@@ -3,16 +3,6 @@ import unicodedata
 
 from .. import messages, openalex
 
-def reconstruct_abstract(abstract_inverted_index):
-    if not isinstance(abstract_inverted_index, dict):  # Verifica si es un diccionario
-        return ""  # Devuelve un string vacío si no es válido
-    abstract = {}
-    for word, positions in abstract_inverted_index.items():
-        for pos in positions:
-            abstract[pos] = word
-    return " ".join(abstract[i] for i in sorted(abstract))
-
-
 def _to_upper_ascii(text: str) -> str:
     if not isinstance(text, str):
         return text
@@ -45,10 +35,11 @@ def get_paper_info_from_doi(
     publication_year = data.get("publication_year", "")
     openalex_work_id = data.get("id", "")
 
-    source = data.get("primary_location", {}).get("source", {})
+    # OpenAlex sends null, not an empty object, for a work without a known source
+    source = (data.get("primary_location") or {}).get("source") or {}
     journal = source.get("display_name", "")
 
-    bibliographic_info = data.get("biblio", {})
+    bibliographic_info = data.get("biblio") or {}
     volume = bibliographic_info.get("volume", "")
     issue = bibliographic_info.get("issue", "")
     first_page = bibliographic_info.get("first_page", "")
@@ -145,17 +136,17 @@ def enrich_references_with_openalex(df, API_KEY_OPENALEX):
         try:
             paper_info = get_paper_info_from_doi(doi, sr_ref, cr_ref, source_title, year, authors, API_KEY_OPENALEX)
 
-            if paper_info:
-                results.append(paper_info)
+            # A reference that OpenAlex does not have keeps its original data
+            results.append(paper_info or row.to_dict())
 
         except openalex.RunInterrupted:
             raise
         except Exception as e:
-            messages.warn(f"Reference skipped, DOI {doi}: {messages.reason(e)}")
+            messages.warn(f"Reference not completed, DOI {doi}: {messages.reason(e)}")
+            results.append(row.to_dict())
     
     enrich_references = pd.DataFrame(results)
-    enrich_references['abstract'] = enrich_references['abstract'].apply(reconstruct_abstract)
-    
+
     # Reorder columns (including keywords)
     column_order = [
         'doi', 'SR_ref', 'CR_ref',
@@ -165,8 +156,8 @@ def enrich_references_with_openalex(df, API_KEY_OPENALEX):
         'author_id_openalex', 'openalex_work_id'
     ]
 
-    enrich_references = enrich_references[column_order]
-    return enrich_references
+    # reindex: some columns are missing if OpenAlex completed no reference at all
+    return enrich_references.reindex(columns=column_order)
 
 # Example usage:
 # import pandas as pd
