@@ -2,16 +2,14 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "BibFusion (module)",
+            "name": "BibFusion",
             "type": "debugpy",
             "request": "launch",
-            "module": "bibfusion",
+            "program": "${workspaceFolder}/run_bibfusion.py",
+            "subProcess": false,
             "justMyCode": true,
             "console": "integratedTerminal",
-            "cwd": "${workspaceFolder}",
-            "env": {
-              "PYTHONPATH": "${workspaceFolder}/src"
-            }
+            "cwd": "${workspaceFolder}"
         }
     ]
 }
