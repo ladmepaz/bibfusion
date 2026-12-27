@@ -146,6 +146,8 @@ def enrich_references_with_openalex(df, API_KEY_OPENALEX):
             results.append(row.to_dict())
     
     enrich_references = pd.DataFrame(results)
+    if 'source_title_flag' in df.columns:
+        enrich_references['source_title_flag'] = df['source_title_flag'].to_list()
 
     # Reorder columns (including keywords)
     column_order = [
@@ -153,7 +155,7 @@ def enrich_references_with_openalex(df, API_KEY_OPENALEX):
         'authors', 'author_full_names', 'orcid', 'affiliation_2',
         'title', 'source_title', 'journal', 'journal_issue_number',
         'year', 'year_openalex', 'volume', 'issue', 'page', 'keywords',
-        'author_id_openalex', 'openalex_work_id'
+        'author_id_openalex', 'openalex_work_id', 'source_title_flag'
     ]
 
     # reindex: some columns are missing if OpenAlex completed no reference at all

@@ -14,6 +14,8 @@ This document summarizes the end‑to‑end WoS preprocessing flow and main arti
 
 3) References extraction + enrichment
    - `get_wos_references(wos_df)` → `wos_references` (final_df) + `wos_citation`
+     - `source_title_flag` marks titles to review: `BRACKETS_CLEANED`, `IDENTIFIER_REMOVED` (`01286 IFPRI` → `IFPRI`) or `NO_TITLE`
+     - The `SR` keeps the report number, so two reports of an author in one year stay apart
    - `enrich_references_with_openalex(wos_references)` → `wos_ref_enriched`
      - `author_full_names` in UPPERCASE ASCII
      - `affiliation_2` (OpenAlex institutions, UPPERCASE ASCII)
