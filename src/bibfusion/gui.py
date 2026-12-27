@@ -13,6 +13,7 @@ import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
 from . import credentials, messages, preflight, progress
+from .modules.countries import DEFAULT_FILE as COUNTRY_FILE
 
 SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(os.path.dirname(SRC_DIR), "data")
@@ -117,7 +118,7 @@ class App:
             "wos": tk.StringVar(),
             "scopus": tk.StringVar(),
             "scimago": tk.StringVar(value=_default_data_file("scimago.csv")),
-            "country": tk.StringVar(value=_default_data_file("country.csv")),
+            "country": tk.StringVar(value=str(COUNTRY_FILE)),
             "api_key": tk.StringVar(),
         }
         self.saved_key = self._load_key()

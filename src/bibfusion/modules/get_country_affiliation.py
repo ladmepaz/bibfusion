@@ -26,14 +26,15 @@ def fill_missing_affiliations(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def extract_countries(df: pd.DataFrame, country_codes_file: str) -> pd.DataFrame:
+def extract_countries(df: pd.DataFrame, country_codes_file: str = None) -> pd.DataFrame:
     """
     Add 'Country' with the country of each 'Affiliation', named as in the country file, or
     'NO COUNTRY'. An author with several affiliations gets each country once, separated by '; '.
+    Without a country file, the one included in the package is used.
     """
-    if not os.path.exists(country_codes_file):
+    if country_codes_file and not os.path.exists(country_codes_file):
         raise FileNotFoundError(f"Country codes file not found: {country_codes_file}")
-    finder = get_finder(str(country_codes_file))
+    finder = get_finder(str(country_codes_file) if country_codes_file else None)
 
     def countries(cell):
         if not isinstance(cell, str) or cell.strip().upper() == AFFILIATION_PLACEHOLDER:
