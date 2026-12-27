@@ -53,7 +53,7 @@ import time
 import warnings
 import pandas as pd
 
-from . import messages
+from . import messages, openalex, progress
 from .messages import count, done, section, warn, working
 
 def measure_time(func):
@@ -103,14 +103,32 @@ def _write_canonical_ids(all_dir, canon_dir):
 
 
 @measure_time
-def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_country=None, API_KEY_OPENALEX=None):
+def preprocessing_df(
+    path_wos=None, path_scopus=None, path_scimago=None, path_country=None, API_KEY_OPENALEX=None, resume=True
+):
     """
     Preprocessing the DataFrames of WoS and Scopus.
-    """
-    if path_wos:
-        if isinstance(path_wos, str):
-            path_wos = [path_wos]
 
+    The answers of OpenAlex are saved while it runs. If the run is interrupted, calling it again with the
+    same files continues without repeating those queries; resume=False starts from zero.
+    Raises openalex.RunInterrupted if there is no connection or the query limit is reached.
+    """
+    if isinstance(path_wos, str):
+        path_wos = [path_wos]
+    answers = progress.Progress(progress.path_for(path_wos, path_scopus), resume)
+    try:
+        if len(answers):
+            section("Saved progress")
+            messages.info(f"Resuming: {count(len(answers), 'OpenAlex query', 'OpenAlex queries')} will not be repeated")
+        with openalex.saving_to(answers):
+            _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENALEX)
+        answers.finish()
+    finally:
+        answers.close()
+
+
+def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENALEX):
+    if path_wos:
         # Take the first file to obtain the base folder (they are all in the same folder)
         base_dir = os.path.dirname(path_wos[0])
         output_dir = os.path.join(base_dir, "WoS_results")

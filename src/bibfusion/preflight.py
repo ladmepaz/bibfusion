@@ -216,7 +216,7 @@ def check_openalex(api_key):
     name = "OpenAlex"
     if not api_key:
         return CheckResult(
-            name, WARNING, "No API key: OpenAlex rejects the requests and the data will not be enriched."
+            name, WARNING, "No API key: OpenAlex answers only a few queries a day, so the run may stop before the end."
         )
     for wait in (1, 2, None):
         try:
@@ -234,7 +234,7 @@ def check_openalex(api_key):
     if response.status_code in (401, 403):
         return CheckResult(name, ERROR, "OpenAlex rejected the API key.")
     if response.status_code == 429:
-        return CheckResult(name, WARNING, "The OpenAlex limit for this key is used up; the run may wait for hours.")
+        return CheckResult(name, WARNING, "The OpenAlex limit for this key is used up. The run will stop until it is renewed.")
     if not response.ok:
         return CheckResult(name, WARNING, f"OpenAlex answered with error {response.status_code}.")
     return CheckResult(name, OK, "API key accepted")

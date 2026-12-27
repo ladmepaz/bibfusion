@@ -11,9 +11,12 @@ import time
 
 import requests
 
+from . import messages
+from .openalex import RunInterrupted
 from .pipeline import preprocessing_df
 
 SIGNAL = "@@signal "
+INTERRUPTED = 3  # exit code: the run stopped by itself and can be resumed
 _sent = 0
 
 
@@ -39,7 +42,11 @@ def main():
     signals, sys.stderr = sys.stderr, sys.stdout
     _count_requests()
     threading.Thread(target=_signal, args=(signals,), daemon=True).start()
-    preprocessing_df(**json.load(sys.stdin))
+    try:
+        preprocessing_df(**json.load(sys.stdin))
+    except RunInterrupted as e:
+        messages.error(e)
+        sys.exit(INTERRUPTED)
 
 
 if __name__ == "__main__":

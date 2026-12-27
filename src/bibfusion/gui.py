@@ -12,7 +12,7 @@ import tkinter as tk
 import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
-from . import credentials, messages, preflight
+from . import credentials, messages, preflight, progress
 
 SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(os.path.dirname(SRC_DIR), "data")
@@ -42,6 +42,7 @@ STATUS_STYLE = {
 }
 CHECK_DELAY_MS = 600
 SIGNAL = "@@signal "  # sent every second by _worker
+INTERRUPTED = 3  # exit code of _worker when it stops by itself and can be resumed
 SILENCE_LIMIT = 30  # seconds without a signal before the window says so
 # How each kind of line of the pipeline looks in the window (see messages.py)
 LOG_TAGS = {
@@ -69,6 +70,16 @@ def _summarize(results):
     return preflight.OK, f"{len(results)} files: " + ", ".join(r.message for r in results)
 
 
+def _saved_progress(wos_paths, scopus_path):
+    """(number of OpenAlex answers, date) kept from an interrupted run of these files, or None."""
+    if not wos_paths and not scopus_path:
+        return None
+    try:
+        return progress.saved(progress.path_for(wos_paths, scopus_path))
+    except OSError:
+        return None  # a file is missing or locked; its own check says so
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -80,7 +91,11 @@ class App:
         self.timers = {}
         self.results = {}  # field: its results; a field being checked is not here
         self.start_requested = False
+        self.start_over = False
+        self.saved_progress = None  # of the chosen files: (number of answers, date)
         self.run_inputs = None
+        self.run_had_key = False
+        self.last_error = ""
         self.started_at = None
         self.last_signal = None
         self.source = ""
@@ -292,7 +307,7 @@ class App:
         card, head = self._card(body, "3. OpenAlex", "Adds authors, ORCID and references.", SECTION_COLORS[2])
         show = tk.BooleanVar()
         toggle = ttk.Checkbutton(card, text="Show", variable=show)
-        key = self._row(card, 0, "api_key", "API key", toggle)
+        key = self.key_entry = self._row(card, 0, "api_key", "API key", toggle)
         toggle.configure(command=lambda: key.configure(show="" if show.get() else "\u2022"))
 
         self.forget_button = ttk.Button(
@@ -305,7 +320,13 @@ class App:
                 head, text="Remember key on this PC", variable=self.remember, command=self._remember_changed
             ).pack(side="right", padx=self._px(10))
 
-        footer = ttk.Frame(body)
+        # Shown only if an interrupted run of the chosen files can be resumed
+        self.saved_row = ttk.Frame(body)
+        ttk.Button(self.saved_row, text="Start over", style="Small.TButton", command=self._start_over).pack(side="right")
+        self.saved_label = ttk.Label(self.saved_row, style="Summary.TLabel", foreground=ACCENT_DARK)
+        self.saved_label.pack(side="left")
+
+        footer = self.setup_footer = ttk.Frame(body)
         footer.pack(fill="x", pady=(self._px(2), 0))
         self.start_button = ttk.Button(
             footer, text="Start", style="Accent.TButton", command=self.start, state="disabled"
@@ -338,6 +359,7 @@ class App:
         self.open_button = ttk.Button(
             footer, text="Open results", style="Accent.TButton", command=self._open_results
         )
+        self.resume_button = ttk.Button(footer, text="Resume", style="Accent.TButton", command=self._resume)
 
         box = ttk.Frame(body, style="Card.TFrame", padding=1)
         box.pack(fill="both", expand=True)
@@ -421,7 +443,8 @@ class App:
                 results = preflight.check_field(field, **inputs)
             except Exception as e:
                 results = [preflight.CheckResult(field, preflight.ERROR, f"Unexpected error: {e}")]
-            self.events.put(("checked", (field, check_id, results)))
+            saved = _saved_progress(inputs["wos_paths"], inputs["scopus_path"]) if field == "output" else None
+            self.events.put(("checked", (field, check_id, results, saved)))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -429,7 +452,7 @@ class App:
         icon, color, background = STATUS_STYLE[status]
         self.rows[field].configure(text=f"{icon}  {message}", foreground=color, background=background)
 
-    def _on_checked(self, field, check_id, results):
+    def _on_checked(self, field, check_id, results, saved=None):
         if check_id != self.check_ids[field]:
             return
         self.results[field] = results
@@ -440,7 +463,21 @@ class App:
                 self._set_status(field, PENDING, "Not selected")
         if field == "api_key":
             self._store_accepted_key()
+        elif field == "output":  # both depend only on the exports
+            self._show_saved_progress(saved)
         self._refresh()
+
+    def _show_saved_progress(self, saved):
+        self.saved_progress = saved
+        self.start_button.configure(text="Resume" if saved else "Start")
+        if saved:
+            queries, date = saved
+            self.saved_label.configure(
+                text=f"Saved progress: {messages.count(queries, 'OpenAlex query', 'OpenAlex queries')}, {date:%Y-%m-%d %H:%M}"
+            )
+            self.saved_row.pack(fill="x", pady=(0, self._px(4)), before=self.setup_footer)
+        else:
+            self.saved_row.pack_forget()
 
     def _refresh(self):
         """Update the summary and the Start button. Start only if every field has a recent result."""
@@ -470,7 +507,23 @@ class App:
 
     def start(self):
         # Check again: a file may have been moved or opened in Excel since the last check
+        self.start_over = False
         self.check(then_start=True)
+
+    def _start_over(self):
+        text = "Delete the saved progress of these files and ask OpenAlex for everything again?"
+        if messagebox.askyesno("BibFusion", text, parent=self.root):
+            self.start_over = True
+            self.check(then_start=True)
+
+    def _resume(self):
+        self._show(self.setup_page)
+        if self.run_had_key and not self._read_inputs()["api_key"]:
+            self.check()
+            messagebox.showinfo("BibFusion", "Paste the API key again and press Resume.", parent=self.root)
+            self.key_entry.focus_set()
+        else:
+            self.start()
 
     def _run(self, inputs):
         warnings = [r for results in self.results.values() for r in results if r.status == preflight.WARNING]
@@ -484,6 +537,7 @@ class App:
             "path_scimago": inputs["scimago_path"],
             "path_country": inputs["country_path"],
             "API_KEY_OPENALEX": inputs["api_key"] or None,
+            "resume": not self.start_over,
         }
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [SRC_DIR, env.get("PYTHONPATH")]))
@@ -501,6 +555,8 @@ class App:
         # Without "remember", the key is used once: it goes to the process and leaves the window
         if not self.remember.get() and inputs["api_key"] != os.getenv("OPENALEX_API_KEY"):
             self.vars["api_key"].set("")
+        self.run_had_key = bool(inputs["api_key"])
+        self.last_error = ""
         self.run_inputs = {k: v for k, v in inputs.items() if k != "api_key"}
         self.stopped = False
         self.started_at = self.last_signal = time.monotonic()
@@ -513,6 +569,7 @@ class App:
         self._color_run_header(HEADER_TEXT, HEADER)
         self.run_step.configure(text="Starting\u2026")
         self.open_button.pack_forget()
+        self.resume_button.pack_forget()
         self.stop_button.pack(side="right")
         self.back_button.configure(state="disabled")
         self.progress.configure(mode="indeterminate", value=0)
@@ -566,7 +623,9 @@ class App:
         errors.start()
         read(process.stdout)
         errors.join()
-        self.events.put(("finished", process.wait()))
+        code = process.wait()
+        saved = _saved_progress(arguments["path_wos"], arguments["path_scopus"]) if code else None
+        self.events.put(("finished", (code, saved)))
 
     def _on_signal(self, requests_sent):
         self.last_signal = time.monotonic()
@@ -589,18 +648,26 @@ class App:
             self._log((f"   {symbol}  ", tag), (main, ""), (f"{dot}{detail}\n", "detail"))
         else:
             self._log((f"   {symbol}  {text}\n", tag))
+        if tag == "error":
+            self.last_error = text
         if tag in ("done", "working"):
             self.run_step.configure(text=f"{self.source}: {text}")
 
-    def _on_finished(self, code):
+    def _on_finished(self, code, saved):
         self.process = None
         self.progress.configure(mode="determinate", value=0 if code or self.stopped else 100)
         self.activity.configure(text="")
         self.elapsed.configure(text=f"Total time: {self._elapsed_time()}")
         self.stop_button.pack_forget()
         self.back_button.configure(state="normal")
+        kept = "The results are incomplete."
+        if saved:
+            kept = f"Your progress is saved: {messages.count(saved[0], 'OpenAlex query', 'OpenAlex queries')}."
+            self.resume_button.pack(side="right")
         if self.stopped:
-            title, status, text = "Stopped", preflight.WARNING, "The results are incomplete."
+            title, status, text = "Stopped", preflight.WARNING, kept
+        elif code == INTERRUPTED:
+            title, status, text = "Paused", preflight.WARNING, f"{self.last_error} {kept}"
         elif code:
             title, status, text = "Failed", preflight.ERROR, "The last lines below show the error."
         else:
@@ -633,14 +700,14 @@ class App:
         self.check()
 
     def stop(self):
-        if self.process and messagebox.askyesno("BibFusion", "Stop the process?", parent=self.root):
+        if self.process and messagebox.askyesno("BibFusion", "Stop the process? You can resume it later.", parent=self.root):
             if self.process:  # it may have ended while the question was open
                 self.stopped = True
                 self.process.terminate()
 
     def _close(self):
         if self.process:
-            if not messagebox.askyesno("BibFusion", "The process is running. Stop it and close?", parent=self.root):
+            if not messagebox.askyesno("BibFusion", "The process is running. Stop it and close? You can resume it later.", parent=self.root):
                 return
             if self.process:
                 self.process.terminate()
@@ -655,7 +722,7 @@ class App:
             "checked": lambda data: self._on_checked(*data),
             "log": self._on_log,
             "signal": self._on_signal,
-            "finished": self._on_finished,
+            "finished": lambda data: self._on_finished(*data),
         }
         for _ in range(500):
             try:

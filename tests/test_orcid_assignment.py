@@ -116,13 +116,15 @@ def test_openalex_without_orcid_column_and_with_gaps(monkeypatch, enrich, get):
         {"author": {"display_name": n, "id": i, "orcid": o}} for n, i, o in authors]}
 
     class FakeResponse:
+        status_code = 200
+
         def raise_for_status(self):
             pass
 
         def json(self):
             return data
 
-    monkeypatch.setattr(requests.Session, "get", lambda *a, **k: FakeResponse())
+    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResponse())
     df = pd.DataFrame([{"SR": "S1", "doi": "10.1/x", "author": "Perez, A.; Gomez, B.",
                         "author_full_names": "Perez, Ana; Gomez, Beto"}])
     df = get(enrich(df, sleep=0, API_KEY_OPENALEX="x"))
