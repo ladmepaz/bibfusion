@@ -59,6 +59,14 @@ This document summarizes the end‑to‑end WoS preprocessing flow and main arti
 - `affiliations` (WoS main only): bracketed, per‑author format `[LAST, FIRST] AFFIL; ...`.
 - `affiliation_2` (references only): OpenAlex institutions, UPPERCASE ASCII, `;` separated.
 
+## OpenAlex queries
+
+- `openalex.prefetch` asks for the works in groups of 100 (four at a time) and saves the answers. The rest of the code still calls `get_work`, which finds them saved.
+- The works missing in the groups are asked one by one, at most five per second: OpenAlex finds an old DOI of a work only that way.
+- A group costs one query of the daily budget. For 14,510 DOIs, 146 groups instead of 14,510 queries.
+- Errors 429 wait 5, 10, 20, 40 and 60 seconds. After that the run stops, and can be resumed.
+- An API key is optional and free. It gives each user a daily budget of their own instead of sharing the one of the network.
+
 ## Notes
 
 - OpenAlex DOI coverage is partial; some references won’t enrich.
