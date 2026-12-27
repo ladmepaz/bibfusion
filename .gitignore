@@ -23,3 +23,6 @@ data/scimago.csv
 *.egg-info/
 dist/
 build/
+
+# Virtual environment
+.venv/

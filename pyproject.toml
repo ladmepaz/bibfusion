@@ -44,6 +44,9 @@ Repository = "https://github.com/ladmepaz/preprocessing"
 [project.scripts]
 bibfusion = "bibfusion.__main__:main"
 
+[project.gui-scripts]
+bibfusion-gui = "bibfusion.gui:main"
+
 [tool.setuptools]
 package-dir = {"" = "src"}
 
