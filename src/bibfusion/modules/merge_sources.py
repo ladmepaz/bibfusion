@@ -167,7 +167,7 @@ def merge_articles(wos_article: pd.DataFrame,
         [merged_shared, wos_only, scopus_only],
         ignore_index=True,
         sort=False
-    )
+    ).drop(columns=["__source", "__doi_norm", "__is_main"])
 
     # ===================== SANITY CHECK =====================
     messages.info(
