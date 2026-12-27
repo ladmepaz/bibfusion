@@ -137,15 +137,26 @@ def prefetch(work_ids, api_key=None, timeout=60):
     dois = [i for i in simple if i.lower().startswith("doi:")]
     others = [i for i in simple if not i.lower().startswith("doi:")]
     batches = [ids[n:n + BATCH_SIZE] for ids in (dois, others) for n in range(0, len(ids), BATCH_SIZE)]
+    no_groups = threading.Event()  # the daily limit of groups is used up: single queries still work
+    stop = threading.Event()
+
+    def ask_batch(ids):
+        if stop.is_set() or no_groups.is_set():
+            return {}
+        try:
+            return _ask_batch(ids, api_key, timeout, no_groups)
+        except BaseException:
+            stop.set()  # the rest would fail in the same way
+            raise
+
     with ThreadPoolExecutor(WORKERS) as pool:
-        for works in pool.map(lambda ids: _ask_batch(ids, api_key, timeout), batches):
+        for works in pool.map(ask_batch, batches):
             _progress.put_many(works)
 
     pending = [i for i in pending if _progress.get(i.lower()) is MISSING]
     if pending:
         messages.info(f"Asking for the other {len(pending):,} one by one")
     wait_turn = _turns(PER_SECOND)
-    stop = threading.Event()
 
     def ask(work_id):
         if stop.is_set():
@@ -176,8 +187,13 @@ def _turns(per_second):
     return wait
 
 
-def _ask_batch(work_ids, api_key, timeout):
-    """{saved id: work} of the works received. The ones that fail are left for the single queries."""
+def _ask_batch(work_ids, api_key, timeout, no_groups):
+    """
+    {saved id: work} of the works received. The ones that fail are left for the single queries.
+
+    Sets no_groups if OpenAlex keeps answering that the limit is reached. Raises RunInterrupted if
+    there is no connection.
+    """
     is_doi = work_ids[0].lower().startswith("doi:")
     values = "|".join(i[4:] if is_doi else i for i in work_ids)
     params = {"filter": f"{'doi' if is_doi else 'openalex'}:{values}", "per-page": BATCH_SIZE}
@@ -185,16 +201,24 @@ def _ask_batch(work_ids, api_key, timeout):
         params["api_key"] = api_key
 
     for wait in (*RETRY_WAITS[:3], None):
+        status = None
         try:
             response = requests.get(URL.rstrip("/"), params=params, headers=HEADERS, timeout=timeout)
-            if response.status_code == 200:
+            status = response.status_code
+            if status == 200:
                 works = response.json()["results"]
                 break
-            if response.status_code < 500 and response.status_code not in (408, 429):
+            if status < 500 and status not in (408, 429):
                 return {}
         except (requests.RequestException, KeyError):
             pass
         if wait is None:
+            if status == 429:
+                if not no_groups.is_set():
+                    no_groups.set()
+                    messages.warn("OpenAlex does not accept more groups now. Asking for the works one by one")
+            elif not _openalex_works(api_key):
+                raise RunInterrupted("There is no connection with OpenAlex. Check the internet connection.")
             return {}
         time.sleep(wait)
 

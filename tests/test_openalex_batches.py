@@ -87,7 +87,7 @@ def test_works_missing_or_cut_in_the_groups_are_asked_alone(monkeypatch, store):
 def test_if_the_groups_fail_every_work_is_asked_alone(monkeypatch, store, status):
     server = Server(monkeypatch, fail={"group": status})
     openalex.prefetch(["W1", "W2", "W3"], KEY)
-    assert sorted(server.single) == ["W1", "W2", "W3"]
+    assert sorted(set(server.single) - {openalex.TEST_WORK}) == ["W1", "W2", "W3"]
     assert len(store) == 3
 
 
@@ -97,6 +97,27 @@ def test_a_rejected_key_stops_the_run_and_keeps_what_was_received(monkeypatch, s
         openalex.prefetch([f"doi:10.1/{n}" for n in range(60)], KEY)
     assert len(store) == 10
     assert len(server.single) <= openalex.WORKERS
+
+
+def test_without_connection_it_stops_in_the_first_groups(monkeypatch, store):
+    tries = []
+
+    def get(url, params=None, **kwargs):
+        tries.append(params)
+        raise requests.ConnectionError
+
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(openalex.time, "sleep", lambda _: None)
+    with pytest.raises(RunInterrupted, match="no connection"):
+        openalex.prefetch([f"doi:10.1000/{n}" for n in range(10_000)], KEY)
+    assert len({p["filter"] for p in tries if "filter" in p}) <= 2 * openalex.WORKERS
+
+
+def test_when_the_groups_reach_the_limit_the_rest_goes_one_by_one(monkeypatch, store):
+    server = Server(monkeypatch, fail={"group": 429})
+    openalex.prefetch([f"W{n}" for n in range(1500)], KEY)
+    assert len(server.groups) <= 8 * openalex.WORKERS
+    assert len(server.single) == len(store) == 1500
 
 
 def test_without_saved_answers_it_does_nothing(monkeypatch):
