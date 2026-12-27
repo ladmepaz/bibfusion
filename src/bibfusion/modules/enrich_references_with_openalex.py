@@ -104,7 +104,7 @@ def get_paper_info_from_doi(
         "openalex_work_id": openalex_work_id,
     }
 
-def enrich_references_with_openalex(df, API_KEY_OPENALEX):
+def enrich_references_with_openalex(df, API_KEY_OPENALEX=None):
     """
         Enriches a references DataFrame with information from OpenAlex.
 

@@ -1,15 +1,15 @@
 # BibFusion
 
-![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Status](https://img.shields.io/badge/status-under%20active%20development-yellow)
 ![DOI](https://img.shields.io/badge/DOI-10.47909%2Fijsmc.342-blueviolet)
 
 **BibFusion** is a Python package for **integrating, deduplicating, and harmonizing** exported bibliographic records from **Scopus** and **Web of Science (WoS)** into a single, normalized, analysis-ready relational dataset for bibliometric and scientometric research.
 
-It parses raw exports, enriches them with metadata from the **OpenAlex** API, resolves duplicates across sources, and emits a set of clean CSV tables (`Article`, `Author`, `Citation`, `Affiliation`, `Journal`, `Scimagodb`, …) that can be loaded directly into any analysis tool or graph database.
+It has a desktop window and a Python API. It parses raw exports, enriches them with metadata from the **OpenAlex** API, resolves duplicates across sources, and emits a set of clean CSV tables (`Article`, `Author`, `Citation`, `Affiliation`, `Journal`, `scimagodb`, …) that can be loaded directly into any analysis tool or graph database.
 
-> ⚠️ **Status:** under active development. Public APIs and internal structures may change between releases.
+> ⚠️ **Status:** under active development. Internal functions may change between releases.
 
 ---
 
@@ -52,8 +52,9 @@ The final outputs follow a relational model you can join with primary keys:
 | ArticleAuthor | `ArticleAuthor.csv` | Authorship links (`SR` ↔ `AuthorID`) preserving author order |
 | Citation | `Citation.csv` | Directed citation edges (`SR` → `SR_ref`) |
 | Affiliation | `Affiliation.csv` | Author–affiliation records with extracted countries |
+| AuthorAffiliationEdge | `AuthorAffiliationEdge.csv` | Every affiliation of each author, one per row (WoS results only) |
 | Journal | `Journal.csv` | Normalized journal outlets with stable `journal_id` |
-| Scimagodb | `Scimagodb.csv` | Journal-level metrics (SJR, quartiles, H-index, …) joined by `journal_id` |
+| Scimagodb | `scimagodb.csv` | Journal-level metrics (SJR, quartiles, H-index, …) joined by `journal_id` |
 
 ---
 
@@ -63,7 +64,7 @@ BibFusion is built as an **orchestrator + modular functions** design:
 
 - **`src/bibfusion/pipeline.py`** — the single entry point `preprocessing_df()` that drives the whole flow and logs each step with execution time.
 - **`src/bibfusion/modules/`** — 30+ small, focused functions grouped into *WoS*, *Scopus*, and *common/shared* responsibilities.
-- **`src/bibfusion/__main__.py`** — CLI entry point (`bibfusion` command).
+- **`src/bibfusion/__main__.py`** — opens the desktop window (`bibfusion` command).
 
 ```mermaid
 flowchart LR
@@ -117,50 +118,52 @@ flowchart LR
 ## Requirements
 
 - **Python 3.11 or newer** (`python --version`)
-- **pip** (bundled with Python)
-- An internet connection for OpenAlex enrichment (optional but recommended)
-- [Optional] An **OpenAlex API key** to raise rate limits — see [Configuration](#configuration)
+- An internet connection, to ask OpenAlex for metadata
+- A **WoS** and/or **Scopus** export, and a **SCImago** file (see [Input files](#input-files))
+- [Recommended] A free **OpenAlex API key** (see [Configuration](#configuration))
+
+The window uses Tkinter, which comes with Python on Windows and macOS. On Debian or Ubuntu install it with `sudo apt install python3-tk`.
 
 ---
 
 ## Installation
 
-### 1. Clone the repository
+Create a virtual environment and install BibFusion from PyPI:
 
-```bash
-git clone https://github.com/ladmepaz/bibfusion
-cd preprocessing
-```
-
-### 2. Create and activate a virtual environment
-
-```bash
+```powershell
 # Windows (PowerShell)
 python -m venv .venv
 .venv\Scripts\Activate.ps1
+python -m pip install bibfusion
+```
 
+```bash
 # macOS / Linux
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install bibfusion
 ```
 
-### 3. Install the package
+Check the installed version:
 
 ```bash
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-pip install -e .
+python -m pip show bibfusion
 ```
 
-`pip install -e .` installs BibFusion in *editable* mode so the `bibfusion` CLI command is available and code changes take effect immediately — recommended for development and research use.
+To update an older version, run `python -m pip install --upgrade bibfusion`.
 
-### 4. Verify the installation
+### From the source code
+
+To change the code or use the latest changes, activate a virtual environment and install the repository in editable mode:
 
 ```bash
-python -c "import bibfusion; print(bibfusion.__version__ if hasattr(bibfusion, '__version__') else 'OK')"
+git clone https://github.com/ladmepaz/bibfusion
+cd bibfusion
+python -m pip install -r requirements.txt
+python -m pip install -e .
 ```
 
-> 💡 **Tip:** If you only need the package (not the source), run `pip install .` instead of `pip install -e .`.
+`requirements.txt` has the exact versions used in development.
 
 ---
 
@@ -168,27 +171,21 @@ python -c "import bibfusion; print(bibfusion.__version__ if hasattr(bibfusion, '
 
 ### OpenAlex API key (recommended)
 
-BibFusion uses the free [OpenAlex API](https://openalex.org) to enrich records. An API key is **optional**, but without one you are limited to the default unauthenticated rate limit (~100 credits/day). An authenticated key grants up to 10,000 credits/day.
+BibFusion asks [OpenAlex](https://openalex.org) for the metadata of the articles and their references. It works without a key, but the daily limit is then about ten times smaller, so a large export can pause before the end. When the limit is reached the run pauses and [can be resumed](#pause-and-resume) later.
 
-1. Request a key at **https://openalex.org** (see the [OpenAlex docs](https://docs.openalex.org/how-to-use-the-api/rate-limits-and-authentication)).
-2. Export it as an environment variable:
+Create a free account at [openalex.org](https://openalex.org) to get a key ([OpenAlex instructions](https://help.openalex.org/api/authentication/)). Then paste it in the window, or set it as an environment variable, which the window also reads:
+
+```powershell
+# Windows (PowerShell), only for the current terminal
+$env:OPENALEX_API_KEY = "your-key-here"
+```
 
 ```bash
-# Windows (PowerShell)
-$env:OPENALEX_API_KEY = "your-key-here"
-
-# macOS / Linux
+# macOS / Linux, only for the current terminal
 export OPENALEX_API_KEY="your-key-here"
 ```
 
-3. Pass it to the pipeline (see [Usage](#usage)). Use the environment variable — **never hard-code keys** in scripts you may share or commit.
-
-> ⚠️ **Security:** Do not commit real API keys. The pipeline accepts the key as a parameter; wire it from an environment variable or a local config file.
-
-### Input datasets
-
-- **Scimago CSV** — a SCImago Journal Rank export (see [Input files](#input-files)). The file `data/scimago.csv` is **not tracked in git** (it is large/external); provide your own or download it from scimagojr.com.
-- **Country codes CSV** — shipped at `data/country.csv` with columns `Name;Alpha-2;Alpha-3`.
+> ⚠️ **Security:** never write the key in scripts that you may share or commit.
 
 ---
 
@@ -196,17 +193,22 @@ export OPENALEX_API_KEY="your-key-here"
 
 ### Desktop window
 
-Open it in any of these ways. The first two find the virtual environment in this folder, whatever its name, so there is no need to activate it:
+With the environment active, run:
+
+```bash
+bibfusion
+```
+
+`python -m bibfusion` does the same. From a copy of the repository there are two more ways, which find the virtual environment in the folder without activating it:
 
 - **Windows:** double-click `BibFusion.bat`.
 - **VS Code:** press **F5**, or run `run_bibfusion.py`.
-- **Terminal:** `python -m bibfusion`, with the environment active.
 
 Select the files: each one is checked on its own as soon as you choose it, in any order, and the result appears below it. **Start** stays disabled while there is any error:
 
 1. **Input files** — each WoS / Scopus export exists, can be read, and has the records and columns the pipeline needs.
 2. **Scimago** — the file exists and has the required columns.
-3. **Country** — the file exists and has the required columns.
+3. **Country** — the file included in BibFusion is already selected. You can choose another one with the same columns.
 4. **Results folder** — it can be written, and no previous result is open in another program such as Excel.
 5. **OpenAlex** — the API key is accepted. A missing key or no connection is a warning, not an error.
 
@@ -214,7 +216,9 @@ By default the key is used once and leaves the window when the run starts. On Wi
 
 While it runs, the window shows the current step, the elapsed time and the number of OpenAlex queries. The bar moves only while the process is really working.
 
-**Interrupted runs.** If the internet connection is lost, short cuts are retried and, after about 40 seconds without an answer, the run pauses instead of continuing with incomplete data. The same happens when the OpenAlex query limit is used up or the key is rejected. The answers of OpenAlex are saved as they arrive, so after a pause, **Stop**, closing the window or a power cut you can select the same files and press **Resume**: the local steps run again, but no saved query is repeated. **Start over** discards the saved progress. It is kept in `.bibfusion/progress` in your user folder, never contains the API key, and is deleted when the run finishes.
+#### Pause and resume
+
+If the internet connection is lost, short cuts are retried and, after about 40 seconds without an answer, the run pauses instead of continuing with incomplete data. The same happens when the OpenAlex query limit is used up or the key is rejected. The answers of OpenAlex are saved as they arrive, so after a pause, **Stop**, closing the window or a power cut you can select the same files and press **Resume**: the local steps run again, but no saved query is repeated. **Start over** discards the saved progress. It is kept in `.bibfusion/progress` in your user folder, never contains the API key, and is deleted when the run finishes.
 
 ### Python API
 
@@ -227,7 +231,6 @@ preprocessing_df(
     path_wos=r"C:\data\wos_export.txt",          # single file or list of files
     path_scopus=r"C:\data\scopus_export.csv",    # Scopus CSV export
     path_scimago=r"C:\data\scimago.csv",         # SCImago journal metrics
-    path_country=r"C:\data\country.csv",         # country codes
     API_KEY_OPENALEX=os.getenv("OPENALEX_API_KEY"),
 )
 ```
@@ -238,22 +241,14 @@ Parameters:
 |---|---|---|---|
 | `path_wos` | `str` or `list[str]` | No* | Path(s) to WoS `.txt` export file(s). If a list, all files are merged. |
 | `path_scopus` | `str` | No* | Path to the Scopus `.csv` export file. |
-| `path_scimago` | `str` | Yes | Path to the SCImago SJR `.csv`. |
-| `path_country` | `str` | Yes | Path to the country-codes `.csv`. |
-| `API_KEY_OPENALEX` | `str` | No | OpenAlex API key (recommended). |
+| `path_scimago` | `str` | Yes | Path to the SCImago `.csv` (see [Input files](#input-files)). |
+| `path_country` | `str` | No | Path to another country-codes `.csv`. By default, the one included in BibFusion. |
+| `API_KEY_OPENALEX` | `str` | No | OpenAlex API key (recommended). It is not read from the environment: pass it as in the example. |
 | `resume` | `bool` | No | Continue an interrupted run of the same files (default). `False` starts from zero. |
 
-If the connection is lost, `preprocessing_df` raises `bibfusion.openalex.RunInterrupted`. Call it again with the same files to continue.
+If the connection is lost, the query limit is used up or the key is rejected, `preprocessing_df` raises `bibfusion.openalex.RunInterrupted`. Call it again with the same files to continue.
 
 \* At least one of `path_wos` / `path_scopus` must be provided. Each source is processed independently into its own results folder; if both are provided, they are additionally merged into `All_*` tables.
-
-### CLI
-
-```bash
-bibfusion
-```
-
-Opens the desktop window. To run without a window, use the Python API above.
 
 ---
 
@@ -261,10 +256,22 @@ Opens the desktop window. To run without a window, use the Python API above.
 
 | Source | Required format | Notes |
 |---|---|---|
-| **Web of Science** | Plain-text `.txt` export | Export with **Full Record and Cited References**, tab-delimited. Multiple `.txt` files in a list are merged. |
-| **Scopus** | `.csv` export | Standard Scopus CSV export with all information enabled (select 'All' fields, including references) |
-| **Scimago** | `.csv` | Columns expected: `Rank, Sourceid, Title, Type, Issn, eIssn, SJR, SJR Best Quartile, H index, Total Docs. (1999), Total Docs. (3years), Total Refs., Total Citations (3years), Citable Docs. (3years), Citations / Doc. (2years), Ref. / Doc., %Female, Overton, SDG, Country, Region, Publisher, Coverage, Categories, Areas, year, journal_abbr`. |
-| **Country codes** | `.csv` | Columns: `Name;Alpha-2;Alpha-3` (ISO-3166). |
+| **Web of Science** | Plain-text `.txt` export | Export as **Plain text file** with **Full Record and Cited References**. Several `.txt` files can be used together. |
+| **Scopus** | `.csv` export | Standard Scopus CSV export with **all** the fields selected, including references. |
+| **SCImago** | `.csv` separated by commas | One file with all the years. See below. |
+| **Country codes** | `.csv` separated by `;` | Included in BibFusion. Columns: `Name;Alpha-2;Alpha-3` (ISO 3166). |
+
+**SCImago file.** The files that [scimagojr.com](https://www.scimagojr.com/journalrank.php) offers do not work as they are downloaded: there is one for each year, without the year or the journal abbreviation. BibFusion needs a single comma-separated file that joins the years and has at least these columns:
+
+| Column | Content |
+|---|---|
+| `Sourceid` | Identifier of the journal in SCImago |
+| `Title` | Name of the journal |
+| `Issn`, `eIssn` | ISSN and electronic ISSN, without hyphens |
+| `year` | Year of the row |
+| `journal_abbr` | Abbreviated name, as WoS writes it (`ANNU REV BIOCHEM`) |
+
+The other SCImago columns (`SJR`, `SJR Best Quartile`, `H index`, …) are copied to `scimagodb.csv`. This file is not included in BibFusion because of its size.
 
 > ⚠️ **Data hygiene:** since OpenAlex DOI coverage is partial, some reference records will not be enriched. Rows without DOIs are kept but may carry fewer enriched fields.
 
@@ -282,14 +289,16 @@ your_data_folder/
 │   ├── ArticleAuthor.csv
 │   ├── Citation.csv
 │   ├── Affiliation.csv
+│   ├── AuthorAffiliationEdge.csv # every affiliation of each author
 │   ├── Journal.csv
-│   ├── Scimagodb.csv
+│   ├── scimagodb.csv
+│   ├── journals_to_review.csv    # journals without SCImago data or abbreviation
 │   ├── AuthorPerson.csv          # person-level consolidation
 │   ├── AuthorAlias.csv
 │   ├── AuthorConflicts.csv
 │   └── *temp_*.csv               # intermediate artifacts (debugging)
 ├── Scopus_results/       # generated when path_scopus is provided
-│   └── (same table layout as WoS_results)
+│   └── (same tables, except AuthorAffiliationEdge.csv)
 ├── all_data_wos_scopus/  # generated when BOTH sources are provided
 │   ├── All_Articles.csv
 │   ├── All_Authors.csv
@@ -310,7 +319,7 @@ The pipeline prints the elapsed time of each step, so you can spot slow stages (
 ## Project structure
 
 ```
-preprocessing/
+bibfusion/
 ├── pyproject.toml          # package metadata & build config
 ├── requirements.txt        # pinned runtime dependencies
 ├── run_bibfusion.py        # opens the window with the project environment
@@ -325,9 +334,12 @@ preprocessing/
 │   ├── preflight.py        # checks that run before the pipeline
 │   ├── _worker.py          # child process that runs the pipeline for the window
 │   ├── pipeline.py         # main orchestrator
+│   ├── openalex.py         # OpenAlex queries
+│   ├── progress.py         # saved progress of interrupted runs
+│   ├── data/country.csv    # country codes included in the package
 │   └── modules/            # WoS / Scopus / shared functions
 ├── scripts/                # manual tools (validate_canonical_ids.py)
-├── tests/                  # test scripts (see below)
+├── tests/                  # pytest suite (see below)
 └── docs/                   # data dictionary & pipeline docs
 ```
 
@@ -335,15 +347,14 @@ preprocessing/
 
 ## Testing
 
-The `tests/` directory contains script-level tests (e.g., `tests/wos_df_test.py`) that parse a sample WoS export in `tests/files/`.
-
-Run from the repository root:
+From the repository, with the environment active:
 
 ```bash
-python tests/wos_df_test.py
+python -m pip install pytest
+python -m pytest -q --ignore tests/wos_df_test.py
 ```
 
-> ⚠️ The tests are ad-hoc scripts rather than a pytest suite. If you rely on them, check the import paths first — they may need updating to the current module names (e.g., `wos_txt_to_df`).
+The tests do not query OpenAlex. `tests/wos_df_test.py` is an old script that no longer runs.
 
 ---
 
@@ -353,10 +364,10 @@ If you use BibFusion in your research, please cite:
 
 > Britto, A., Robledo, S., & Zuluaga, M. (2026). *BibFusion: A Python package to integrate, deduplicate, and harmonize exported bibliographic records from Scopus and Web of Science for bibliometric analysis.* Iberoamerican Journal of Science Measurement and Communication, 6(1), 1–21. DOI: [10.47909/ijsmc.342](https://doi.org/10.47909/ijsmc.342)
 
-A machine-readable citation is available in [`CITATION.cff`](CITATION.cff).
+A machine-readable citation is available in [`CITATION.cff`](https://github.com/ladmepaz/bibfusion/blob/main/CITATION.cff).
 
 ---
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/ladmepaz/bibfusion/blob/main/LICENSE).

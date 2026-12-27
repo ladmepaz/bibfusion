@@ -4,7 +4,7 @@ This is the main module of the Preprocessing application.
 It is a package designed to manage functions for processing bibliographic data from WoS and Scopus.
 """
 
-__version__ = "0.0.2"
+__version__ = "1.1.0"
 
 # ==========================
 #  Web of Science (WoS)

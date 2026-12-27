@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-DEFAULT_FILE = Path(__file__).resolve().parents[3] / "data" / "country.csv"
+DEFAULT_FILE = Path(__file__).resolve().parents[1] / "data" / "country.csv"
 
 # Name in the country file -> other ways of writing it in WoS, Scopus and OpenAlex
 _VARIANTS = {
@@ -121,6 +121,6 @@ class CountryFinder:
 
 @lru_cache(maxsize=4)
 def get_finder(path=None):
-    """Finder for this country file, or for the one of the repository. None if there is no file."""
+    """Finder for this country file, or for the one included in the package. None if there is no file."""
     path = Path(path) if path else DEFAULT_FILE
     return CountryFinder(path) if path.exists() else None

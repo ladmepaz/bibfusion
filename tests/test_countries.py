@@ -5,9 +5,16 @@ import pandas as pd
 import pytest
 
 from bibfusion.modules import extract_countries
-from bibfusion.modules.countries import CountryFinder
+from bibfusion.modules.countries import DEFAULT_FILE, CountryFinder
 
 COUNTRY_FILE = Path(__file__).parents[1] / "data" / "country.csv"
+
+
+def test_package_includes_the_country_file():
+    # pip installs only what is inside the package, so it has its own copy
+    assert DEFAULT_FILE.read_bytes().splitlines() == COUNTRY_FILE.read_bytes().splitlines()
+    affiliations = pd.DataFrame({"Affiliation": ["UNIV NACL COLOMBIA, MANIZALES, COLOMBIA"]})
+    assert list(extract_countries(affiliations)["Country"]) == ["COLOMBIA"]
 
 
 @pytest.fixture(scope="module")

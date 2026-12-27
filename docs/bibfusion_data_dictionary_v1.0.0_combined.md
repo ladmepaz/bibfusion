@@ -128,8 +128,6 @@ Only in the canonical `All_Articles.csv`:
 | SR_variants | All the `SR` that the work had before. | Derived by BibFusion | JSON list. | `["MARCH J, 1991, ORGAN SCI", "MARCH JG, 1991, ORGAN SCI"]` |
 | quality_flag | Whether the record has enough data to identify the work. | Derived by BibFusion | The first one that applies: `anonymous` (no known author), `malformed` (`SR` without author or year), `no_title` (no title, or too short to be one), `ok`. | Useful to filter references. |
 
-`All_Articles.csv` also has `__source`, `__doi_norm` and `__is_main`. They are internal columns of the merge: do not use them, because they can disappear in a later version.
-
 ---
 
 ## Authors

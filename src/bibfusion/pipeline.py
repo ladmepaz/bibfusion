@@ -113,6 +113,7 @@ def preprocessing_df(
 
     The answers of OpenAlex are saved while it runs. If the run is interrupted, calling it again with the
     same files continues without repeating those queries; resume=False starts from zero.
+    Without path_country, the country file included in the package is used.
     Raises openalex.RunInterrupted if there is no connection or the query limit is reached.
     """
     if isinstance(path_wos, str):
@@ -319,14 +320,14 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         
         # Extract references
         working("Asking OpenAlex for the reference lists")
-        extraction_linksref_openalex = generate_references_column(scopus_df, API_KEY_OPENALEX)
+        extraction_linksref_openalex = generate_references_column(scopus_df, API_KEY_OPENALEX=API_KEY_OPENALEX)
         extraction_linksref_openalex.to_csv(os.path.join(output_dir,'3_temp_extraction_linksref_openalex.csv'), index=False)
         # extraction_linksref_openalex = pd.read_csv(os.path.join(output_dir,'3_temp_extraction_linksref_openalex.csv'))
         done("Reference lists received")
 
         # Enrich references with OpenAlex
         working("Asking OpenAlex for the cited references. This can take long")
-        enrich_ref = openalex_enrich_ref(extraction_linksref_openalex, API_KEY_OPENALEX)
+        enrich_ref = openalex_enrich_ref(extraction_linksref_openalex, API_KEY_OPENALEX=API_KEY_OPENALEX)
         enrich_ref.to_csv(os.path.join(output_dir,'4_temp_extraction_linksref_openalex_enriched.csv'), index=False)
         # enrich_ref = pd.read_csv(os.path.join(output_dir,'4_temp_extraction_linksref_openalex_enriched.csv'))
         enrich_ref = enrich_ref.rename(columns={'orcids': 'orcid'})
