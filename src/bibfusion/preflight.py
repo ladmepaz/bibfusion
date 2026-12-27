@@ -2,6 +2,7 @@
 
 import os
 import re
+import time
 from dataclasses import dataclass
 
 import pandas as pd
@@ -23,6 +24,9 @@ SCOPUS_COLUMNS = [
 ]
 SCIMAGO_COLUMNS = ["Sourceid", "Title", "Issn", "eIssn", "year", "journal_abbr"]
 COUNTRY_COLUMNS = ["Name", "Alpha-2", "Alpha-3"]
+
+# Every check, in the order it is shown. "output" is the results folder.
+FIELDS = ("wos", "scopus", "scimago", "country", "output", "api_key")
 
 OPENALEX_TEST_URL = "https://api.openalex.org/works/W2741809807"
 
@@ -214,11 +218,19 @@ def check_openalex(api_key):
         return CheckResult(
             name, WARNING, "No API key: OpenAlex rejects the requests and the data will not be enriched."
         )
-    try:
-        response = requests.get(OPENALEX_TEST_URL, params={"api_key": api_key, "select": "id"}, timeout=15)
-    except requests.RequestException:
-        # The exception text includes the URL, and with it the key
-        return CheckResult(name, WARNING, "OpenAlex did not answer. Check the internet connection.")
+    for wait in (1, 2, None):
+        try:
+            response = requests.get(OPENALEX_TEST_URL, params={"api_key": api_key, "select": "id"}, timeout=15)
+        except requests.RequestException:
+            # The exception text includes the URL, and with it the key
+            response = None
+        if wait is None or (response is not None and response.status_code != 429 and response.status_code < 500):
+            break
+        time.sleep(wait)  # a short failure must not look like a problem of the key
+    if response is None:
+        return CheckResult(
+            name, WARNING, "The key could not be checked: OpenAlex did not answer. Check the internet connection."
+        )
     if response.status_code in (401, 403):
         return CheckResult(name, ERROR, "OpenAlex rejected the API key.")
     if response.status_code == 429:
@@ -228,16 +240,29 @@ def check_openalex(api_key):
     return CheckResult(name, OK, "API key accepted")
 
 
+def clean_key(text):
+    """Key without what is often copied with it: spaces, quotes, a comma or the name of the variable."""
+    return text.rsplit("=", 1)[-1].strip(" \t\r\n\"',;")
+
+
+def check_field(field, wos_paths, scopus_path, scimago_path, country_path, api_key):
+    """Results of one field. It does not depend on the others, except the results folder."""
+    if field == "wos":
+        return [check_wos(path) for path in wos_paths]
+    if field == "scopus":
+        return [check_scopus(scopus_path)] if scopus_path else []
+    if field == "scimago":
+        return [check_scimago(scimago_path)]
+    if field == "country":
+        return [check_country(country_path)]
+    if field == "output":
+        return [check_output(wos_paths, scopus_path)] if wos_paths or scopus_path else []
+    return [check_openalex(api_key)]
+
+
 def iter_checks(wos_paths, scopus_path, scimago_path, country_path, api_key):
     """Yield one CheckResult at a time: input files, Scimago, country, results folder, OpenAlex."""
     if not wos_paths and not scopus_path:
         yield CheckResult("Input files", ERROR, "Select at least one WoS or Scopus file.")
-    for path in wos_paths:
-        yield check_wos(path)
-    if scopus_path:
-        yield check_scopus(scopus_path)
-    yield check_scimago(scimago_path)
-    yield check_country(country_path)
-    if wos_paths or scopus_path:
-        yield check_output(wos_paths, scopus_path)
-    yield check_openalex(api_key)
+    for field in FIELDS:
+        yield from check_field(field, wos_paths, scopus_path, scimago_path, country_path, api_key)

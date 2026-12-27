@@ -55,15 +55,6 @@ def _default_data_file(name):
     return path if os.path.isfile(path) else ""
 
 
-def _field_of(result):
-    """Row of the window where a check result is shown."""
-    name = result.name.split(":")[0]
-    return {
-        "Input files": "wos", "WoS": "wos", "Scopus": "scopus", "Scimago": "scimago",
-        "Country": "country", "OpenAlex": "api_key",
-    }.get(name, "output")
-
-
 def _summarize(results):
     """Merge the results of one row (WoS accepts several files) into a status and a text."""
     for status in (preflight.ERROR, preflight.WARNING):
@@ -84,9 +75,11 @@ class App:
         self.events = queue.Queue()
         self.process = None
         self.stopped = False
-        self.check_id = 0  # results of older checks are ignored
-        self.check_timer = None
-        self.results = []
+        # Each field is checked on its own, so the order in which they are filled does not matter
+        self.check_ids = dict.fromkeys(preflight.FIELDS, 0)  # results of older checks are ignored
+        self.timers = {}
+        self.results = {}  # field: its results; a field being checked is not here
+        self.start_requested = False
         self.run_inputs = None
         self.started_at = None
         self.last_signal = None
@@ -104,8 +97,8 @@ class App:
         self.vars["api_key"].set(self.saved_key or os.getenv("OPENALEX_API_KEY", ""))
         self.remember = tk.BooleanVar(value=bool(self.saved_key))
         self._build()
-        for var in self.vars.values():
-            var.trace_add("write", self._inputs_changed)
+        for field, var in self.vars.items():
+            var.trace_add("write", lambda *_, field=field: self._input_changed(field))
         root.protocol("WM_DELETE_WINDOW", self._close)
         root.after(100, self._poll)
         self.check()
@@ -136,9 +129,14 @@ class App:
 
     def _remember_changed(self):
         if self.remember.get():
-            self.check()  # the key is saved once OpenAlex accepts it
+            self._store_accepted_key()
         else:
             self._store_key("")
+
+    def _store_accepted_key(self):
+        accepted = any(r.status == preflight.OK for r in self.results.get("api_key", []))
+        if self.remember.get() and accepted:
+            self._store_key(self._read_inputs()["api_key"])
 
     def _forget_key(self):
         self.remember.set(False)
@@ -382,45 +380,48 @@ class App:
             "scopus_path": clean(values["scopus"]),
             "scimago_path": clean(values["scimago"]),
             "country_path": clean(values["country"]),
-            "api_key": values["api_key"].strip(),
+            "api_key": preflight.clean_key(values["api_key"]),
         }
 
-    def _inputs_changed(self, *_):
+    def _input_changed(self, field):
         if self.process:
             return  # the key is cleared while running; checks would touch the results being written
-        self.check_id += 1
-        self.start_button.configure(state="disabled")
-        self.summary.configure(text="Checking\u2026", foreground=MUTED)
-        if self.check_timer:
-            self.root.after_cancel(self.check_timer)
-        # Wait for a pause in the typing
-        self.check_timer = self.root.after(CHECK_DELAY_MS, self.check)
+        # The results folder is next to the exports
+        for affected in (field, "output") if field in ("wos", "scopus") else (field,):
+            self._forget_result(affected)
+            # Wait for a pause in the typing
+            self.timers[affected] = self.root.after(CHECK_DELAY_MS, self._check_field, affected)
+        self.start_requested = False
+        self._refresh()
 
     # ---------- checks ----------
 
     def check(self, then_start=False):
-        if self.check_timer:
-            self.root.after_cancel(self.check_timer)
-            self.check_timer = None
-        self.check_id += 1
-        check_id = self.check_id
-        inputs = self._read_inputs()
-        self.results = []
-        self.start_button.configure(state="disabled")
-        self.summary.configure(text="Checking\u2026", foreground=MUTED)
-        for field in self.rows:
+        """Check every field again."""
+        self.start_requested = then_start
+        for field in preflight.FIELDS:
+            self._check_field(field)
+        self._refresh()
+
+    def _forget_result(self, field):
+        self.check_ids[field] += 1
+        self.results.pop(field, None)
+        if field in self.timers:
+            self.root.after_cancel(self.timers.pop(field))
+        if field in self.rows:
             self._set_status(field, PENDING, "Checking\u2026")
+
+    def _check_field(self, field):
+        self._forget_result(field)
+        check_id = self.check_ids[field]
+        inputs = self._read_inputs()
 
         def work():
             try:
-                for result in preflight.iter_checks(**inputs):
-                    if check_id != self.check_id:
-                        return
-                    self.events.put(("check", (check_id, result)))
+                results = preflight.check_field(field, **inputs)
             except Exception as e:
-                result = preflight.CheckResult("Checks", preflight.ERROR, f"Unexpected error: {e}")
-                self.events.put(("check", (check_id, result)))
-            self.events.put(("checked", (check_id, inputs, then_start)))
+                results = [preflight.CheckResult(field, preflight.ERROR, f"Unexpected error: {e}")]
+            self.events.put(("checked", (field, check_id, results)))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -428,48 +429,42 @@ class App:
         icon, color, background = STATUS_STYLE[status]
         self.rows[field].configure(text=f"{icon}  {message}", foreground=color, background=background)
 
-    def _on_check(self, check_id, result):
-        if check_id != self.check_id:
+    def _on_checked(self, field, check_id, results):
+        if check_id != self.check_ids[field]:
             return
-        self.results.append(result)
-        field = _field_of(result)
-        if result.name == "Input files":
-            self._set_status("wos", PENDING, "Not selected")
-        elif field in self.rows:
-            self._set_status(field, *_summarize([r for r in self.results if _field_of(r) == field]))
+        self.results[field] = results
+        if field in self.rows:
+            if results:
+                self._set_status(field, *_summarize(results))
+            else:
+                self._set_status(field, PENDING, "Not selected")
+        if field == "api_key":
+            self._store_accepted_key()
+        self._refresh()
 
-    def _on_checked(self, check_id, inputs, then_start):
-        if check_id != self.check_id:
+    def _refresh(self):
+        """Update the summary and the Start button. Start only if every field has a recent result."""
+        self.start_button.configure(state="disabled")
+        if len(self.results) < len(preflight.FIELDS):
+            self.summary.configure(text="Checking\u2026", foreground=MUTED)
             return
-        if not inputs["wos_paths"]:
-            self._set_status("wos", PENDING, "Not selected")
-        if not inputs["scopus_path"]:
-            self._set_status("scopus", PENDING, "Not selected")
-
-        if preflight.has_errors(self.results):
-            self._show_missing()
-            return
-        if self.remember.get() and any(r.name == "OpenAlex" and r.status == preflight.OK for r in self.results):
-            self._store_key(inputs["api_key"])
-        self.start_button.configure(state="normal")
-        output = [r for r in self.results if _field_of(r) == "output" and r.status == preflight.WARNING]
-        text = "Ready to start." + "".join(f" {r.message}" for r in output)
-        self.summary.configure(text=text, foreground=STATUS_STYLE[preflight.OK][1])
-        if then_start:
-            self._run(inputs)
-
-    def _show_missing(self):
-        """Say in one line what stops the start; the detail is next to each file."""
-        errors = [r for r in self.results if r.status == preflight.ERROR]
-        if errors[0].name == "Input files":
-            text = "To start, select a WoS or Scopus file."
-            color = MUTED
-        elif _field_of(errors[0]) == "output":
-            text, color = errors[0].message, STATUS_STYLE[preflight.ERROR][1]
+        then_start, self.start_requested = self.start_requested, False
+        problems = [f for f in preflight.FIELDS if preflight.has_errors(self.results[f])]
+        red = STATUS_STYLE[preflight.ERROR][1]
+        if not self.results["wos"] and not self.results["scopus"]:
+            self.summary.configure(text="To start, select a WoS or Scopus file.", foreground=MUTED)
+        elif problems == ["output"]:
+            self.summary.configure(text=self.results["output"][0].message, foreground=red)
+        elif problems:
+            names = {"wos": "WoS", "scopus": "Scopus", "scimago": "Scimago", "country": "Country",
+                     "output": "results folder", "api_key": "API key"}
+            self.summary.configure(text=f"Before starting, fix: {', '.join(names[f] for f in problems)}.", foreground=red)
         else:
-            names = dict.fromkeys(r.name.split(":")[0] for r in errors if _field_of(r) != "output")
-            text, color = f"Before starting, fix: {', '.join(names)}.", STATUS_STYLE[preflight.ERROR][1]
-        self.summary.configure(text=text, foreground=color)
+            notes = [r.message for r in self.results["output"] if r.status == preflight.WARNING]
+            self.summary.configure(text=" ".join(["Ready to start."] + notes), foreground=STATUS_STYLE[preflight.OK][1])
+            self.start_button.configure(state="normal")
+            if then_start:
+                self._run(self._read_inputs())
 
     # ---------- run ----------
 
@@ -478,7 +473,7 @@ class App:
         self.check(then_start=True)
 
     def _run(self, inputs):
-        warnings = [r for r in self.results if r.status == preflight.WARNING]
+        warnings = [r for results in self.results.values() for r in results if r.status == preflight.WARNING]
         if warnings:
             text = "\n\n".join(f"{w.name}: {w.message}" for w in warnings)
             if not messagebox.askyesno("BibFusion", f"{text}\n\nStart anyway?", parent=self.root):
@@ -657,7 +652,6 @@ class App:
         # Reschedule first: a message box below blocks this call but must not stop the loop
         self.root.after(100, self._poll)
         handlers = {
-            "check": lambda data: self._on_check(*data),
             "checked": lambda data: self._on_checked(*data),
             "log": self._on_log,
             "signal": self._on_signal,

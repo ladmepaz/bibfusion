@@ -101,11 +101,14 @@ def test_output_reports_previous_and_locked_results(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("code, status", [(200, OK), (401, ERROR), (429, WARNING), (500, WARNING)])
 def test_openalex_answers(monkeypatch, code, status):
+    monkeypatch.setattr(preflight.time, "sleep", lambda _: None)
     monkeypatch.setattr(requests, "get", lambda *a, **k: Response(code))
     assert preflight.check_openalex(KEY).status == status
 
 
 def test_openalex_offline_does_not_show_the_key(monkeypatch):
+    monkeypatch.setattr(preflight.time, "sleep", lambda _: None)
+
     def fail(*args, **kwargs):
         raise requests.ConnectionError(f"https://api.openalex.org/?api_key={KEY}")
 
@@ -123,3 +126,15 @@ def test_checks_run_in_order(monkeypatch, scimago):
     ]
     assert not preflight.has_errors(results)
     assert preflight.has_errors(preflight.iter_checks([], "", scimago, COUNTRY, KEY))
+
+
+@pytest.mark.parametrize("text", ["abc123", ' "abc123", ', "abc123\n", 'API_KEY_OPENALEX="abc123",'])
+def test_clean_key(text):
+    assert preflight.clean_key(text) == "abc123"
+
+
+def test_openalex_check_survives_a_short_failure(monkeypatch):
+    monkeypatch.setattr(preflight.time, "sleep", lambda _: None)
+    answers = [429, 503, 200]
+    monkeypatch.setattr(requests, "get", lambda *a, **k: Response(answers.pop(0)))
+    assert preflight.check_openalex(KEY).status == OK
