@@ -53,7 +53,7 @@ import time
 import warnings
 import pandas as pd
 
-from . import messages, openalex, progress
+from . import messages, openalex, preflight, progress
 from .messages import count, done, section, warn, working
 
 def measure_time(func):
@@ -115,8 +115,10 @@ def preprocessing_df(
     """
     if isinstance(path_wos, str):
         path_wos = [path_wos]
-    answers = progress.Progress(progress.path_for(path_wos, path_scopus), resume)
+    path = progress.path_for(path_wos, path_scopus)
+    answers = progress.Progress(path, resume)
     try:
+        progress.mark_results(path, preflight.output_dirs(path_wos, path_scopus))
         if len(answers):
             section("Saved progress")
             messages.info(f"Resuming: {count(len(answers), 'OpenAlex query', 'OpenAlex queries')} will not be repeated")

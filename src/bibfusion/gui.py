@@ -80,6 +80,18 @@ def _saved_progress(wos_paths, scopus_path):
         return None  # a file is missing or locked; its own check says so
 
 
+def _explain_results(result, inputs):
+    """When a run can be resumed, its own partial results are not a reason to ask."""
+    if result.status != preflight.WARNING:
+        return result
+    wos_paths, scopus_path = inputs["wos_paths"], inputs["scopus_path"]
+    path = progress.path_for(wos_paths, scopus_path)
+    if progress.owns_results(path, preflight.output_dirs(wos_paths, scopus_path)):
+        return preflight.CheckResult(result.name, preflight.OK, "Ready to continue")
+    text = "The results now in this folder will be replaced. Your saved progress is kept."
+    return preflight.CheckResult(result.name, preflight.WARNING, text)
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -439,11 +451,15 @@ class App:
         inputs = self._read_inputs()
 
         def work():
+            saved = None
             try:
                 results = preflight.check_field(field, **inputs)
+                if field == "output":
+                    saved = _saved_progress(inputs["wos_paths"], inputs["scopus_path"])
+                    if saved:
+                        results = [_explain_results(r, inputs) for r in results]
             except Exception as e:
                 results = [preflight.CheckResult(field, preflight.ERROR, f"Unexpected error: {e}")]
-            saved = _saved_progress(inputs["wos_paths"], inputs["scopus_path"]) if field == "output" else None
             self.events.put(("checked", (field, check_id, results, saved)))
 
         threading.Thread(target=work, daemon=True).start()
@@ -498,7 +514,7 @@ class App:
             self.summary.configure(text=f"Before starting, fix: {', '.join(names[f] for f in problems)}.", foreground=red)
         else:
             notes = [r.message for r in self.results["output"] if r.status == preflight.WARNING]
-            self.summary.configure(text=" ".join(["Ready to start."] + notes), foreground=STATUS_STYLE[preflight.OK][1])
+            self.summary.configure(text=" ".join(["Ready to resume." if self.saved_progress else "Ready to start."] + notes), foreground=STATUS_STYLE[preflight.OK][1])
             self.start_button.configure(state="normal")
             if then_start:
                 self._run(self._read_inputs())
@@ -511,7 +527,10 @@ class App:
         self.check(then_start=True)
 
     def _start_over(self):
-        text = "Delete the saved progress of these files and ask OpenAlex for everything again?"
+        text = (
+            "Delete the saved progress of these files and ask OpenAlex for everything again?\n\n"
+            "The results now in the folder will be replaced."
+        )
         if messagebox.askyesno("BibFusion", text, parent=self.root):
             self.start_over = True
             self.check(then_start=True)
@@ -526,10 +545,15 @@ class App:
             self.start()
 
     def _run(self, inputs):
-        warnings = [r for results in self.results.values() for r in results if r.status == preflight.WARNING]
+        warnings = [
+            r for field, results in self.results.items() for r in results
+            # "Start over" already asked about the results
+            if r.status == preflight.WARNING and not (field == "output" and self.start_over)
+        ]
         if warnings:
+            resuming = self.saved_progress and not self.start_over
             text = "\n\n".join(f"{w.name}: {w.message}" for w in warnings)
-            if not messagebox.askyesno("BibFusion", f"{text}\n\nStart anyway?", parent=self.root):
+            if not messagebox.askyesno("BibFusion", f"{text}\n\n{'Resume' if resuming else 'Start'} anyway?", parent=self.root):
                 return
         arguments = {
             "path_wos": inputs["wos_paths"] or None,

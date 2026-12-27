@@ -41,6 +41,32 @@ def saved(path):
     return (number, datetime.datetime.fromtimestamp(path.stat().st_mtime)) if number else None
 
 
+def _last_runs():
+    try:
+        runs = json.loads((FOLDER / "last_runs.json").read_text(encoding="utf-8"))
+        return runs if isinstance(runs, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _same_folder_key(folder):
+    return os.path.normcase(os.path.abspath(folder))
+
+
+def mark_results(path, folders):
+    """Remember that the results in these folders belong to the run of this progress file."""
+    runs = _last_runs()
+    runs.update({_same_folder_key(folder): path.stem for folder in folders})
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    (FOLDER / "last_runs.json").write_text(json.dumps(runs, indent=1), encoding="utf-8")
+
+
+def owns_results(path, folders):
+    """Whether the last run that wrote in all these folders is the one of this progress file."""
+    runs = _last_runs()
+    return all(runs.get(_same_folder_key(folder)) == path.stem for folder in folders)
+
+
 class Progress:
     def __init__(self, path, resume=True):
         self.path = path

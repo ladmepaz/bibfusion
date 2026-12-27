@@ -140,3 +140,31 @@ def test_start_over_asks_first(app, monkeypatch):
     app.start()
     settle(app)
     assert runs == [True, False]
+
+
+@pytest.mark.parametrize("same_run, start_over, asks", [(True, False, 0), (False, False, 1), (False, True, 0)])
+def test_resume_only_asks_about_results_of_another_run(app, monkeypatch, tmp_path, same_run, start_over, asks):
+    export = tmp_path / "scopus.csv"
+    export.write_text("data")
+    path = progress.path_for(None, str(export))
+    answers = progress.Progress(path)
+    answers.put("w1", {})
+    answers.close()
+    if same_run:
+        progress.mark_results(path, preflight.output_dirs([], str(export)))
+    previous = CheckResult("Results folder", preflight.WARNING, "Results of a previous run exist")
+    monkeypatch.setattr(preflight, "check_output", lambda *a: previous)
+    questions = []
+    monkeypatch.setattr(gui.messagebox, "askyesno", lambda title, text, **k: questions.append(text))  # answers "No"
+
+    app.vars["scopus"].set(str(export))
+    app.vars["api_key"].set(KEY)
+    settle(app)
+    assert app.summary["text"].startswith("Ready to resume.")
+    monkeypatch.setattr(gui.subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(OSError("not in tests")))
+    monkeypatch.setattr(gui.messagebox, "showerror", lambda *a, **k: None)
+    app.start_over = start_over
+    app._run(app._read_inputs())
+    assert len(questions) == asks
+    if asks:
+        assert "Your saved progress is kept" in questions[0] and "Resume anyway?" in questions[0]

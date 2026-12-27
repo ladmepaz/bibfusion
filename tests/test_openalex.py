@@ -115,3 +115,14 @@ def test_start_over_and_damaged_file(tmp_path):
     new = progress.Progress(path)
     assert len(new) == 0
     new.close()
+
+
+def test_results_belong_to_the_last_run_of_the_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(progress, "FOLDER", tmp_path / "progress")
+    one, two = progress.FOLDER / "one.sqlite", progress.FOLDER / "two.sqlite"
+    folders = [str(tmp_path / "WoS_results"), str(tmp_path / "Scopus_results")]
+    assert not progress.owns_results(one, folders)
+    progress.mark_results(one, folders)
+    assert progress.owns_results(one, folders)
+    progress.mark_results(two, folders[:1])
+    assert not progress.owns_results(one, folders)
