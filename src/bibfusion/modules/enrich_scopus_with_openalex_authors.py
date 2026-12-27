@@ -1,10 +1,9 @@
-import time
 import unicodedata
 from typing import Optional, List
 
 import pandas as pd
-import requests
 
+from .. import openalex
 from .orcid_utils import join_aligned
 
 
@@ -67,27 +66,14 @@ def enrich_scopus_with_openalex_authors(
         if col not in df.columns:
             df[col] = pd.NA
 
-    session = requests.Session()
-    headers = {
-        'User-Agent': 'preprocessing-pipeline/1.0 (+OpenAlex enrichment)'
-    }
-
     for idx, doi_raw in df['doi'].items():
         doi = _clean_doi(doi_raw)
         if not doi:
             continue
-        
-        API_KEY = API_KEY_OPENALEX
-        url = f"https://api.openalex.org/works/doi:{doi}?api_key={API_KEY}"
-        params = {}
-        if mailto:
-            params['mailto'] = mailto
 
-        try:
-            resp = session.get(url, params=params, headers=headers, timeout=timeout)
-            resp.raise_for_status()
-            data = resp.json()
-        except requests.RequestException:
+        data = openalex.get_work(f"doi:{doi}", API_KEY_OPENALEX, timeout=timeout, pause=sleep, mailto=mailto)
+        if data is None:
+            # Keep row as-is
             continue
 
         work_id = data.get('id')
@@ -121,9 +107,6 @@ def enrich_scopus_with_openalex_authors(
                 if keep_raw and 'orcid_raw' not in df.columns:
                     df['orcid_raw'] = df['orcid']
                 df.at[idx, 'orcid'] = _join_semicolon(orcids)
-
-        if sleep and sleep > 0:
-            time.sleep(sleep)
 
     return df
 

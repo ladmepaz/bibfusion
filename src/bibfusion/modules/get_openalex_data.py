@@ -1,10 +1,7 @@
-import requests
-from requests.exceptions import ConnectionError, Timeout, HTTPError, RequestException #Excepciones específicas
 import pandas as pd
-import time
 from typing import List, Optional, Dict, Any
 
-from .. import messages
+from .. import openalex
 
 # Utility to reconstruct abstract from abstract_inverted_index
 
@@ -23,53 +20,9 @@ def get_openalex_references(doi: str, API_KEY_OPENALEX: str) -> List[str]:
     clean = doi.replace('https://doi.org/', '').strip() or None
     if not clean:
         return []
-    url = f"https://api.openalex.org/works/doi:{clean}?api_key={API_KEY_OPENALEX}"
-    while True:
-        try:
-            r = requests.get(url, timeout=60); r.raise_for_status()
-            data = r.json()
-            refs = data.get("referenced_works", [])
-            return [f"https://openalex.org/{r.split('/')[-1]}" for r in refs if r]
-        except (ConnectionError, Timeout) as e:
-            messages.warn(f"Connection lost while asking for DOI {doi}")
-
-            # Internal loop for pause and connection check
-            while True:
-                PAUSE_TIME = 15
-                messages.info(f"Next try in {PAUSE_TIME} seconds")
-                time.sleep(PAUSE_TIME)
-            
-                try:
-                    # Light ping attempt to a reliable site to check the network
-                    requests.get("https://1.1.1.1", timeout=10) 
-                    messages.info("Connection is back")
-                    break # Exit the pause loop and retry the main request
-                except (ConnectionError, Timeout):
-                    messages.warn("Still no connection")
-
-        except HTTPError as e:
-            status_code = e.response.status_code
-            
-            if status_code == 404:
-                messages.info(f"Not found in OpenAlex: DOI {doi}")
-                return [] # Return empty list 
-            
-            elif status_code == 429:
-                messages.warn("OpenAlex limit reached. Next try in 30 seconds")
-                time.sleep(30)
-                continue # Retry
-            
-            else:
-                messages.warn(f"OpenAlex answered with error {status_code} for DOI {doi}. Skipped")
-                return [] # Return empty list 
-        
-        except RequestException as e:
-            messages.warn(f"The request for DOI {doi} failed: {messages.reason(e)}")
-            return [] # Return empty list
-
-        except Exception as e:
-            messages.warn(f"DOI {doi} could not be read: {messages.reason(e)}")
-            return [] # Return empty list
+    data = openalex.get_work(f"doi:{clean}", API_KEY_OPENALEX) or {}
+    refs = data.get("referenced_works") or []
+    return [f"https://openalex.org/{r.split('/')[-1]}" for r in refs if r]
 
 
 def generate_references_column(df: pd.DataFrame, API_KEY_OPENALEX: str, doi_col: str = 'doi') -> pd.DataFrame:
@@ -97,7 +50,6 @@ def generate_references_column(df: pd.DataFrame, API_KEY_OPENALEX: str, doi_col:
             refs_list.append([])
         else:
             refs_list.append(get_openalex_references(doi, API_KEY_OPENALEX))
-        time.sleep(0.5)  # Respect the API rate limit
     
     # Create new DataFrame with only the necessary columns
     result_df = pd.DataFrame({
@@ -110,59 +62,7 @@ def generate_references_column(df: pd.DataFrame, API_KEY_OPENALEX: str, doi_col:
 
 # --- 2) Fetch and extract metadata for each reference ---
 def fetch_openalex_work(work_id: str, API_KEY_OPENALEX: str) -> Optional[Dict[str, Any]]:
-    while True:
-        try:
-            # Timeout to prevent the request from hanging
-            r = requests.get(f"https://api.openalex.org/works/{work_id}?api_key={API_KEY_OPENALEX}", timeout=60)
-            r.raise_for_status()
-            return r.json()
-        # Connection error handling
-        except (ConnectionError, Timeout) as e:
-            messages.warn(f"Connection lost while asking for work {work_id}")
-            
-            # Internal loop for pause and connection check
-            while True:
-                PAUSE_TIME = 15
-                messages.info(f"Next try in {PAUSE_TIME} seconds")
-                time.sleep(PAUSE_TIME)
-                
-                try:
-                    # Light ping attempt to a reliable site to check the network
-                    requests.get("https://1.1.1.1", timeout=10) 
-                    messages.info("Connection is back")
-                    break # Exit the pause loop and retry the main request
-                except (ConnectionError, Timeout):
-                    messages.warn("Still no connection")
-        # HTTP error handling
-        except HTTPError as e:
-            status_code = e.response.status_code
-            
-            if status_code == 404:
-                # Resource does not exist (Not a connection error, no retry)
-                messages.info(f"Not found in OpenAlex: work {work_id}")
-                return None 
-            
-            elif status_code == 429:
-                # Rate limit reached (Wait and retry)
-                messages.warn("OpenAlex limit reached. Next try in 30 seconds")
-                time.sleep(30)
-                continue # Return to the beginning of the while True loop to retry the same work_id
-
-            else:
-                # Other HTTP errors (e.g., 5xx from OpenAlex server)
-                messages.warn(f"OpenAlex answered with error {status_code} for work {work_id}. Skipped")
-                return None
-
-        # Handling any other Requests exceptions
-        except RequestException as e:
-            messages.warn(f"The request for work {work_id} failed: {messages.reason(e)}")
-            return None
-        
-        # Handling any other general exceptions
-        except Exception as e:
-            messages.warn(f"Work {work_id} could not be read: {messages.reason(e)}")
-            return None
-        
+    return openalex.get_work(work_id, API_KEY_OPENALEX)
 
 
 def extract_work_info(w: Dict[str, Any]) -> Dict[str, Any]:
@@ -323,7 +223,6 @@ def openalex_enrich_ref(df: pd.DataFrame, API_KEY_OPENALEX: str, exclude_books: 
                 'openalex_url': url
             })
             rows.append(info)
-            time.sleep(0.5)
     
     enriched = pd.DataFrame(rows)
     # Optionally write audit of dropped items

@@ -202,7 +202,7 @@ Open it in any of these ways. The first two find the virtual environment in this
 - **VS Code:** press **F5**, or run `run_bibfusion.py`.
 - **Terminal:** `python -m bibfusion`, with the environment active.
 
-Select the files: each one is checked as soon as you choose it, and the result appears below it. The checks run in this order, and **Start** stays disabled while there is any error:
+Select the files: each one is checked on its own as soon as you choose it, in any order, and the result appears below it. **Start** stays disabled while there is any error:
 
 1. **Input files** — each WoS / Scopus export exists, can be read, and has the records and columns the pipeline needs.
 2. **Scimago** — the file exists and has the required columns.
@@ -213,6 +213,8 @@ Select the files: each one is checked as soon as you choose it, and the result a
 By default the key is used once and leaves the window when the run starts. On Windows, **Remember key on this PC** saves it in the Windows Credential Manager after OpenAlex accepts it, and **Delete saved key** removes it. If no key is saved, the window reads `OPENALEX_API_KEY`.
 
 While it runs, the window shows the current step, the elapsed time and the number of OpenAlex queries. The bar moves only while the process is really working.
+
+**Interrupted runs.** If the internet connection is lost, short cuts are retried and, after about 40 seconds without an answer, the run pauses instead of continuing with incomplete data. The same happens when the OpenAlex query limit is used up or the key is rejected. The answers of OpenAlex are saved as they arrive, so after a pause, **Stop**, closing the window or a power cut you can select the same files and press **Resume**: the local steps run again, but no saved query is repeated. **Start over** discards the saved progress. It is kept in `.bibfusion/progress` in your user folder, never contains the API key, and is deleted when the run finishes.
 
 ### Python API
 
@@ -239,6 +241,9 @@ Parameters:
 | `path_scimago` | `str` | Yes | Path to the SCImago SJR `.csv`. |
 | `path_country` | `str` | Yes | Path to the country-codes `.csv`. |
 | `API_KEY_OPENALEX` | `str` | No | OpenAlex API key (recommended). |
+| `resume` | `bool` | No | Continue an interrupted run of the same files (default). `False` starts from zero. |
+
+If the connection is lost, `preprocessing_df` raises `bibfusion.openalex.RunInterrupted`. Call it again with the same files to continue.
 
 \* At least one of `path_wos` / `path_scopus` must be provided. Each source is processed independently into its own results folder; if both are provided, they are additionally merged into `All_*` tables.
 
