@@ -1,14 +1,16 @@
 import pandas as pd
-import unicodedata
 
 from .. import messages, openalex
+from .author_names import cited_author_to_wos, openalex_names_to_wos, to_upper_ascii
 
-def _to_upper_ascii(text: str) -> str:
-    if not isinstance(text, str):
-        return text
-    normalized = unicodedata.normalize('NFKD', text)
-    stripped = ''.join(ch for ch in normalized if not unicodedata.combining(ch))
-    return stripped.upper()
+def _wos_affiliations(names, institutions):
+    """Affiliations as WoS writes them: '[FANG, YULIN] CITY UNIVERSITY OF HONG KONG, HK; ...'."""
+    blocks = []
+    for name, places in zip(names, institutions):
+        for place in places:
+            text = f"{place['display_name']}, {place['country_code']}" if place.get("country_code") else place["display_name"]
+            blocks.append(f"[{name}] {to_upper_ascii(text).replace('[', '(').replace(']', ')')}")
+    return "; ".join(blocks)
 
 # Enrich references with OpenAlex
 def get_paper_info_from_doi(
@@ -52,12 +54,14 @@ def get_paper_info_from_doi(
     author_full_names = []
     orcids = []
     author_ids = []
-    affiliations = []
+    institutions = []
 
-    for auth in data.get("authorships", []):
-        author_data = auth.get("author", {})
+    for auth in data.get("authorships") or []:
+        author_data = auth.get("author") or {}
 
-        name = author_data.get("display_name") or ""
+        name = author_data.get("display_name")
+        if not name:
+            continue  # without a name, the ORCIDs and IDs would no longer match their authors
         orcid = author_data.get("orcid", "")
         author_id = author_data.get("id") or ""
 
@@ -65,12 +69,12 @@ def get_paper_info_from_doi(
         orcids.append(orcid if orcid else "NO ORCID")
         author_ids.append(author_id)
 
-        insts = auth.get("institutions", [])
-        inst_names = [i.get("display_name", "") for i in insts if i.get("display_name")]
-        affiliations.append("; ".join(inst_names))
+        institutions.append([i for i in auth.get("institutions") or [] if i.get("display_name")])
 
-    author_full_names_str = _to_upper_ascii("; ".join(author_full_names))
-    affiliation_2_str = _to_upper_ascii("; ".join(affiliations))
+    # The first author as cited ('FANG YL') tells where the surname starts
+    author_full_names = openalex_names_to_wos(author_full_names, [cited_author_to_wos(authors)])
+    author_full_names_str = "; ".join(author_full_names)
+    affiliation_2_str = to_upper_ascii("; ".join("; ".join(i["display_name"] for i in p) for p in institutions))
 
     # ------------------------
     # Keywords
@@ -91,6 +95,7 @@ def get_paper_info_from_doi(
         "authors": authors,
         "author_full_names": author_full_names_str,
         "orcid": "; ".join(orcids),
+        "affiliations": _wos_affiliations(author_full_names, institutions),
         "affiliation_2": affiliation_2_str,
         "title": title,
         "source_title": source_title,
@@ -150,7 +155,7 @@ def enrich_references_with_openalex(df, API_KEY_OPENALEX):
     # Reorder columns (including keywords)
     column_order = [
         'doi', 'SR_ref', 'CR_ref',
-        'authors', 'author_full_names', 'orcid', 'affiliation_2',
+        'authors', 'author_full_names', 'orcid', 'affiliations', 'affiliation_2',
         'title', 'source_title', 'journal', 'journal_issue_number',
         'year', 'year_openalex', 'volume', 'issue', 'page', 'keywords',
         'author_id_openalex', 'openalex_work_id'

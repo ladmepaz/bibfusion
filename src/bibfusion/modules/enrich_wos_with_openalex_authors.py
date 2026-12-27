@@ -1,10 +1,10 @@
 from typing import Optional, List
-import unicodedata
 
 import pandas as pd
 
 from .. import openalex
-from .orcid_utils import join_aligned
+from .author_names import openalex_names_to_wos, to_upper_ascii
+from .orcid_utils import join_aligned, split_aligned
 
 
 def _clean_doi(doi: str) -> Optional[str]:
@@ -18,14 +18,6 @@ def _clean_doi(doi: str) -> Optional[str]:
 
 def _join_semicolon(values: List[str]) -> str:
     return '; '.join([v for v in values if v is not None and str(v).strip() != ''])
-
-
-def _to_upper_ascii(text: str) -> str:
-    if not isinstance(text, str):
-        return text
-    normalized = unicodedata.normalize('NFKD', text)
-    stripped = ''.join(ch for ch in normalized if not unicodedata.combining(ch))
-    return stripped.upper()
 
 
 def enrich_wos_with_openalex_authors(
@@ -48,7 +40,8 @@ def enrich_wos_with_openalex_authors(
       - 'openalex_work_id' ("https://openalex.org/W...")
 
     If replace=True, preserves original WoS columns into '*_raw' and replaces
-    'author_full_names' and 'orcid' with the OpenAlex-derived values when available.
+    'author_full_names' and 'orcid' with the OpenAlex-derived values when available. The names
+    are written as WoS does ('SURNAME, NAMES'), so they still match 'affiliations'.
 
     If only_ids=True, the function only adds 'author_id_openalex' and does not
     create/modify any other author-related columns regardless of 'replace'.
@@ -90,11 +83,12 @@ def enrich_wos_with_openalex_authors(
 
         for a in data.get('authorships', []) or []:
             author = a.get('author') or {}
+            display_name = author.get('display_name')
+            if not display_name:
+                continue  # without a name, the ORCIDs and IDs would no longer match their authors
             author_ids.append(author.get('id') or '')
             if not only_ids:
-                display_name = author.get('display_name')
-                if display_name:
-                    names.append(display_name)
+                names.append(display_name)
                 orcid = author.get('orcid') or ''
                 orcids.append(orcid if orcid else 'NO ORCID')
 
@@ -108,14 +102,17 @@ def enrich_wos_with_openalex_authors(
 
             # Optionally replace display columns with OpenAlex values
             if replace and names:
+                if uppercase_ascii:
+                    wos_names = df.at[idx, 'author_full_names'] if 'author_full_names' in df.columns else ''
+                    names_str = _join_semicolon(openalex_names_to_wos(names, split_aligned(wos_names)))
                 # Author full names
                 if 'author_full_names' in df.columns:
                     if 'author_full_names_raw' not in df.columns:
                         df['author_full_names_raw'] = df['author_full_names']
-                    final_names = _to_upper_ascii(names_str) if uppercase_ascii and pd.notna(names_str) else names_str
+                    final_names = to_upper_ascii(names_str) if uppercase_ascii and pd.notna(names_str) else names_str
                     df.at[idx, 'author_full_names'] = final_names
                 else:
-                    final_names = _to_upper_ascii(names_str) if uppercase_ascii and pd.notna(names_str) else names_str
+                    final_names = to_upper_ascii(names_str) if uppercase_ascii and pd.notna(names_str) else names_str
                     df.at[idx, 'author_full_names'] = final_names
 
                 # ORCIDs aligned to authorship order

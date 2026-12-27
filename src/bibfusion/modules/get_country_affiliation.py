@@ -85,6 +85,7 @@ def extract_countries(df: pd.DataFrame, country_codes_file: str) -> pd.DataFrame
         for c, n in zip(long_df['code'], long_df['name'])
     ]
 
+    name_by_code = dict(zip(country_df['alpha2'], country_df['name']))
     valid_names = set(long_df['name'])
     valid_codes = set(long_df['code'])
 
@@ -92,6 +93,10 @@ def extract_countries(df: pd.DataFrame, country_codes_file: str) -> pd.DataFrame
         if not text or text.strip().upper() == AFFILIATION_PLACEHOLDER:
             return []
         txt = str(text).upper()
+        # 'UNIVERSIDAD DE ANTIOQUIA, CO': the final code, given by OpenAlex, is certain
+        last = txt.rsplit(',', 1)[-1].strip()
+        if ',' in txt and last in name_by_code:
+            return [ALIASES.get(name_by_code[last], name_by_code[last])]
         found: List[str] = []
         for pat, cname in name_patterns:
             if pat.search(txt):
