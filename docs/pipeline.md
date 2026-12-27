@@ -42,6 +42,7 @@ This document summarizes the end‑to‑end WoS preprocessing flow and main arti
      - `10_temp_wos_author_affiliation.csv`: base affiliations per author
    - Countries
      - `fill_missing_affiliations` + `extract_countries` → `Affiliation.csv`
+     - `countries.CountryFinder` only returns countries of the country file (and GEORGIA). `country` in `Article.csv` is empty, and `Country` in `Affiliation.csv` is `NO COUNTRY`, when none is recognised
 
 7) Article entity + ToS
    - `get_article_entity(wos_df_3)` → `Article.csv`

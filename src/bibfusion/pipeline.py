@@ -142,7 +142,7 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         section("Web of Science")
         
         # Dataframe	
-        wos_df = wos_txt_to_df(path_wos)
+        wos_df = wos_txt_to_df(path_wos, path_country)
         wos_df.to_csv(os.path.join(output_dir, "1_temp_wos_df.csv"), index=False)
         done("File read", count(len(wos_df), "record"))
         
@@ -288,7 +288,7 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         scimago = pd.read_csv(path_scimago)
         
         # Dataframe
-        scopus_df = scopus_csv_to_df(path_scopus, scimago)
+        scopus_df = scopus_csv_to_df(path_scopus, scimago, path_country=path_country)
         scopus_df.to_csv(os.path.join(output_dir,'1_temp_scopus_df.csv'), index=False)
         # scopus_df = pd.read_csv(os.path.join(output_dir,'1_temp_scopus_df.csv'))
         done("File read", count(len(scopus_df), "record"))
@@ -349,21 +349,6 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         scopus_df_3.to_csv(os.path.join(output_dir,'7_temp_scopus_df_3.csv'), index=False)
         # scopus_df_3 = pd.read_csv(os.path.join(output_dir,'7_temp_scopus_df_3.csv'))
         done("Author names completed")
-
-        # Extract country from affiliations (similar to WoS)
-        def _extract_country_from_aff(aff_str: str) -> str:
-            if not isinstance(aff_str, str) or not aff_str.strip():
-                return ''
-            parts = [p.strip() for p in aff_str.split(';') if p.strip()]
-            countries = []
-            for p in parts:
-                segs = [s.strip() for s in p.split(',') if s.strip()]
-                if segs:
-                    countries.append(segs[-1].upper())
-            return '; '.join(countries)
-
-        if 'affiliations' in scopus_df_3.columns:
-            scopus_df_3['country'] = scopus_df_3['affiliations'].apply(_extract_country_from_aff)
 
         # Article Dataframe
         article = scopus_get_article_entity(scopus_df_3)
