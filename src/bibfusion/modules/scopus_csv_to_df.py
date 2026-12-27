@@ -4,6 +4,8 @@ import unicodedata
 from rapidfuzz import process, fuzz
 import os
 
+from .. import messages
+
 def scopus_csv_to_df(file_path, scimago, score_cutoff=85):
     """
     Reads a Scopus CSV file and:
@@ -281,11 +283,11 @@ def scopus_csv_to_df(file_path, scimago, score_cutoff=85):
         return df
 
     except FileNotFoundError:
-        print(f"The file '{file_path}' was not found.")
+        messages.error(f"File not found: {file_path}")
         raise FileNotFoundError
     except pd.errors.EmptyDataError:
-        print(f"The file '{file_path}' is empty or malformed.")
+        messages.error(f"The file is empty or malformed: {file_path}")
         raise ValueError("Empty or malformed CSV file")
     except Exception as e:
-        print(f"Error processing '{file_path}': {e}")
+        messages.error(f"The file could not be processed: {file_path} ({e})")
         raise

@@ -194,7 +194,27 @@ export OPENALEX_API_KEY="your-key-here"
 
 ## Usage
 
-### Python API (recommended)
+### Desktop window
+
+Open it in any of these ways. The first two find the virtual environment in this folder, whatever its name, so there is no need to activate it:
+
+- **Windows:** double-click `BibFusion.bat`.
+- **VS Code:** press **F5**, or run `run_bibfusion.py`.
+- **Terminal:** `python -m bibfusion`, with the environment active.
+
+Select the files: each one is checked as soon as you choose it, and the result appears below it. The checks run in this order, and **Start** stays disabled while there is any error:
+
+1. **Input files** — each WoS / Scopus export exists, can be read, and has the records and columns the pipeline needs.
+2. **Scimago** — the file exists and has the required columns.
+3. **Country** — the file exists and has the required columns.
+4. **Results folder** — it can be written, and no previous result is open in another program such as Excel.
+5. **OpenAlex** — the API key is accepted. A missing key or no connection is a warning, not an error.
+
+By default the key is used once and leaves the window when the run starts. On Windows, **Remember key on this PC** saves it in the Windows Credential Manager after OpenAlex accepts it, and **Delete saved key** removes it. If no key is saved, the window reads `OPENALEX_API_KEY`.
+
+While it runs, the window shows the current step, the elapsed time and the number of OpenAlex queries. The bar moves only while the process is really working.
+
+### Python API
 
 ```python
 import os
@@ -228,7 +248,7 @@ Parameters:
 bibfusion
 ```
 
-> ⚠️ **Note:** the CLI currently runs the pipeline with hard-coded paths baked into `src/bibfusion/__main__.py`. For everyday use, prefer the Python API above.
+Opens the desktop window. To run without a window, use the Python API above.
 
 ---
 
@@ -275,7 +295,7 @@ your_data_folder/
 │   └── All_Scimagodb.csv
 └── all_data_wos_scopus_canonical/  # same All_* tables with canonical SRs
     ├── SR_canonical_map.csv        # original SR → canonical SR
-    └── audit_issue84/              # merges, blocked merges, discarded rows and summary
+    └── audit_issue84/              # merges, blocked merges, discarded rows, summary and full report (report.txt)
 ```
 
 The pipeline prints the elapsed time of each step, so you can spot slow stages (OpenAlex enrichment is typically the bottleneck due to API rate limits).
@@ -288,12 +308,17 @@ The pipeline prints the elapsed time of each step, so you can spot slow stages (
 preprocessing/
 ├── pyproject.toml          # package metadata & build config
 ├── requirements.txt        # pinned runtime dependencies
+├── run_bibfusion.py        # opens the window with the project environment
+├── BibFusion.bat           # same, with a double click (Windows)
 ├── data/
 │   ├── country.csv         # ISO-3166 country codes
 │   └── scimago.csv         # SCImago journal metrics (untracked, provide your own)
 ├── src/bibfusion/
 │   ├── __init__.py         # public API (preprocessing_df)
-│   ├── __main__.py         # CLI entry point
+│   ├── __main__.py         # entry point: opens the desktop window
+│   ├── gui.py              # desktop window
+│   ├── preflight.py        # checks that run before the pipeline
+│   ├── _worker.py          # child process that runs the pipeline for the window
 │   ├── pipeline.py         # main orchestrator
 │   └── modules/            # WoS / Scopus / shared functions
 ├── scripts/                # manual tools (validate_canonical_ids.py)

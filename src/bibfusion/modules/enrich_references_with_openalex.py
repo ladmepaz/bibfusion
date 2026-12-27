@@ -3,6 +3,8 @@ import pandas as pd
 import time
 import unicodedata
 
+from .. import messages
+
 from requests.exceptions import ConnectionError, Timeout, HTTPError 
 def reconstruct_abstract(abstract_inverted_index):
     if not isinstance(abstract_inverted_index, dict):  # Verifica si es un diccionario
@@ -122,7 +124,10 @@ def get_paper_info_from_doi(
         }
 
     except requests.exceptions.RequestException as e:
-        print(f"[OpenAlex ERROR] DOI {doi}: {e}")
+        if e.response is not None and e.response.status_code == 404:
+            messages.info(f"Not found in OpenAlex: DOI {doi}")
+        else:
+            messages.warn(f"The request for DOI {doi} failed: {messages.reason(e)}")
         return None
 
 def enrich_references_with_openalex(df, API_KEY_OPENALEX):
@@ -161,7 +166,7 @@ def enrich_references_with_openalex(df, API_KEY_OPENALEX):
             time.sleep(0.5)
         
         except Exception as e:
-            print(f"Error processing DOI {doi}: {e}")
+            messages.warn(f"Reference skipped, DOI {doi}: {messages.reason(e)}")
     
     enrich_references = pd.DataFrame(results)
     enrich_references['abstract'] = enrich_references['abstract'].apply(reconstruct_abstract)

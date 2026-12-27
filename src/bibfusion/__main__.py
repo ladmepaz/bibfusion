@@ -1,14 +1,16 @@
-# main.py
-from .pipeline import preprocessing_df
+"""Open the BibFusion window. The paths and the OpenAlex key are entered there, never in this file."""
 
-def main():
-    preprocessing_df(
-        path_wos=r"PATH/TO/YOUR/FILE/wos_data.txt",
-        path_scopus=r"PATH/TO/YOUR/FILE/scopus_data.csv",
-        path_scimago=r"data\scimago.csv",
-        path_country=r"data\country.csv",
-        API_KEY_OPENALEX="YOUR_OPENALEX_API_KEY",
-    )
+import os
+import runpy
+
+if __package__:
+    from .gui import main
+else:
+    # Opened as a plain file, for example with the Run button of VS Code
+    def main():
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        runpy.run_path(os.path.join(root, "run_bibfusion.py"), run_name="__main__")
+
 
 if __name__ == "__main__":
     main()

@@ -45,18 +45,62 @@ from .modules.canonical_ids import run as canonicalize_ids, copy_unchanged_table
 # utils
 # ============================
 
+import contextlib
+import io
+import json
 import os
 import time
+import warnings
 import pandas as pd
+
+from . import messages
+from .messages import count, done, section, warn, working
 
 def measure_time(func):
     def wrapper(*args, **kwargs):
         start = time.perf_counter()
-        result = func(*args, **kwargs)
+        with warnings.catch_warnings():
+            # Notices of pandas for developers about future versions; they do not affect the results
+            warnings.filterwarnings("ignore", category=FutureWarning)
+            result = func(*args, **kwargs)
         end = time.perf_counter()
-        print(f"'{func.__name__}' executed in {end - start:.2f} seconds")
+        section(f"Finished in {messages.duration(end - start)}")
         return result
     return wrapper
+
+def _write_canonical_ids(all_dir, canon_dir):
+    """Write the canonical tables. The full report goes to a file and only its summary is printed."""
+    report = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(report):
+            canonicalize_ids(all_dir, canon_dir)
+            copy_unchanged_tables(all_dir, canon_dir)
+    finally:
+        audit_dir = os.path.join(canon_dir, "audit_issue84")
+        if os.path.isdir(audit_dir):
+            with open(os.path.join(audit_dir, "report.txt"), "w", encoding="utf-8") as f:
+                f.write(report.getvalue())
+
+    with open(os.path.join(audit_dir, "resumen.json"), encoding="utf-8") as f:
+        summary = json.load(f)
+    articles, citations = summary["All_Articles"], summary["All_Citation"]
+    done(
+        "Variants of the same work unified",
+        f"articles {articles['antes']:,} \u2192 {articles['despues']:,}, "
+        f"citations {citations['antes']:,} \u2192 {citations['despues']:,}",
+    )
+    if "AUTOPRUEBA DE REGLAS" in report.getvalue():
+        warn("Some unification rules did not pass their self-test. Check the report before using the tables")
+    if not summary["ok"]:
+        warn("The canonical tables did not pass every check. Check the report before using them")
+    dropped = summary["citas_descartadas_sin_citante"]
+    if dropped["citas"]:
+        warn(
+            f"{count(dropped['citas'], 'citation')} dropped: the citing article is not in All_Articles. "
+            "See citas_huerfanas.csv"
+        )
+    messages.info(f"Full report: {os.path.join(audit_dir, 'report.txt')}")
+
 
 @measure_time
 def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_country=None, API_KEY_OPENALEX=None):
@@ -75,17 +119,14 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         # Create the folder if it doesn't exist
         os.makedirs(output_dir, exist_ok=True)
         
-        print("""
-              ============================
-                Reading WoS file...
-              ============================
-              """)
+        section("Web of Science")
         
         # Dataframe	
         wos_df = wos_txt_to_df(path_wos)
         wos_df.to_csv(os.path.join(output_dir, "1_temp_wos_df.csv"), index=False)
-        print("1. WoS DataFrame successfully created")
+        done("File read", count(len(wos_df), "record"))
         
+        working("Asking OpenAlex for the authors")
         # Enrich WoS main articles with OpenAlex authors (names in uppercase ASCII, replace ORCID)
         wos_df = enrich_wos_with_openalex_authors(
             wos_df,
@@ -96,25 +137,26 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         )
         wos_df.to_csv(os.path.join(output_dir, "2-1_temp_wos_df_openalex_authors.csv"), index=False)
         # wos_df = pd.read_csv(os.path.join(output_dir, "2-1_temp_wos_df_openalex_authors.csv"))
-        print("2. WoS authors enriched with OpenAlex (names/ORCID/IDs)")
+        done("Authors completed with OpenAlex")
 
         # Get references
         wos_references, wos_citation = get_wos_references(wos_df)
         wos_citation.to_csv(os.path.join(output_dir, "Citation.csv"), index=False)
         wos_references.to_csv(os.path.join(output_dir, "3_temp_wos_references.csv"), index=False)
-        print("3. WoS references extracted")
+        done("References extracted", count(len(wos_references), "reference"))
         
         # Enrich references with Openalex
+        working("Asking OpenAlex for the cited references. This can take long")
         wos_ref_enriched = enrich_references_with_openalex(wos_references, API_KEY_OPENALEX)
         wos_ref_enriched.to_csv(os.path.join(output_dir,'enrich_wos_ref.csv'))
         # wos_ref_enriched = pd.read_csv(os.path.join(output_dir,'enrich_wos_ref.csv'))
-        print("4. WoS references enriched with OpenAlex")
+        done("References completed with OpenAlex")
       
         # Merge WoS and references
         wos_df_3 = merge_wos_ref(wos_df, wos_ref_enriched)
         wos_df_3.to_csv(os.path.join(output_dir,'5_temp_wos_df_merged.csv'), index=False)
         # wos_df_3 = pd.read_csv(os.path.join(output_dir,'5_temp_wos_df_merged.csv'))
-        print("5. WoS and references DataFrame merged")
+        done("Articles and references joined")
         
         
         ##############################################
@@ -127,25 +169,25 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         wos_df_4 = standarize_journal_data(wos_df_3)
         wos_df_4.to_csv(os.path.join(output_dir,'5-1_temp_wos_df_standarized.csv'), index=False)
         # wos_df_4 = pd.read_csv(os.path.join(output_dir,'5-1_temp_wos_df_standarized.csv'))
-        print("5.1. WoS journal data standardized")
+        done("Journal names standardized")
 
         # fill missing issn and eissn with Scimago
         wos_df_5 = fill_missing_issn_eissn_with_scimago(wos_df_4, scimago)
         wos_df_5.to_csv(os.path.join(output_dir,'6_temp_wos_df_fixmissingjournalreferences.csv'), index=False)
         # wos_df_5 = pd.read_csv(os.path.join(output_dir,'6_temp_wos_df_fixmissingjournalreferences.csv'))
-        print("6. Missing ISSN/EISSN filled with Scimago")
+        done("Missing ISSN filled with Scimago")
 
         wos_df_6 = aggregate_sr_and_attach_scimago_ids(wos_df_5, scimago)
         wos_df_6.to_csv(os.path.join(output_dir,'6_temp_wos_df_aggregated.csv'), index=False)
         # wos_df_6 = pd.read_csv(os.path.join(output_dir,'6_temp_wos_df_aggregated.csv'))
-        print("6.1. SR aggregated and Scimago IDs attached")
+        done("Journals linked to Scimago")
 
         journal, scimago_raw = resolve_duplicate_sourceids(wos_df_6)
         journal.to_csv(os.path.join(output_dir,'Journal.csv'), index=False)
         scimago_raw.to_csv(os.path.join(output_dir,'6_temp_scimago_raw.csv'), index=False)
         # journal = pd.read_csv(os.path.join(output_dir,'Journal.csv'))
         # scimago_raw = pd.read_csv(os.path.join(output_dir,'6_temp_scimago_raw.csv'))
-        print("6.2. Duplicate source IDs resolved in WoS")
+        done("Duplicate journals resolved", count(len(journal), "journal"))
         
         scimagodb = add_year_and_scimago_info(scimago_raw, wos_df_3, scimago)
         scimagodb.to_csv(os.path.join(output_dir,'scimagodb.csv'), index=False)
@@ -160,17 +202,17 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         wos_author_raw = get_wos_author_data(wos_df_3)
         wos_author_raw.to_csv(os.path.join(output_dir,'7_temp_wos_author_raw.csv'), index=False)
         # wos_author_raw = pd.read_csv(os.path.join(output_dir,'7_temp_wos_author_raw.csv'))
-        print("7. WoS author raw data generated")
+        done("Authors extracted")
         
         # Enrich author data
         wos_author_enriched = enrich_wos_author_data(wos_author_raw)
         wos_author_enriched.to_csv(os.path.join(output_dir,'8_temp_wos_author_enriched.csv'), index=False)
         # wos_author_enriched = pd.read_csv(os.path.join(output_dir,'8_temp_wos_author_enriched.csv'))
-        print("8. WoS author data enriched")
+        done("Author data completed")
         
         # Merge WoS and author data
         wos_author, articleauthor_wos, wos_author_affiliation_no_country = unify_author_fullname_and_orcid(wos_author_enriched)
-        print("9. WoS author, ArticleAuthor, and affiliation data generated")
+        done("Authors and affiliations separated", count(len(wos_author), "author"))
         wos_author.to_csv(os.path.join(output_dir,'Author.csv'), index=False)
         articleauthor_wos.to_csv(os.path.join(output_dir,'ArticleAuthor.csv'), index=False)
         wos_author_affiliation_no_country.to_csv(os.path.join(output_dir,'9_temp_wos_author_affiliation.csv'), index=False)
@@ -181,7 +223,7 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
             author_person.to_csv(os.path.join(output_dir, 'AuthorPerson.csv'), index=False)
             author_alias.to_csv(os.path.join(output_dir, 'AuthorAlias.csv'), index=False)
             author_conflicts.to_csv(os.path.join(output_dir, 'AuthorConflicts.csv'), index=False)
-            print("9.1. Author consolidation generated: AuthorPerson/AuthorAlias/AuthorConflicts")
+            done("Name variants of each author grouped", count(len(author_person), "person", "people"))
 
             # Add PersonID back into Author and ArticleAuthor for stronger joins
             alias_map = author_alias[['AuthorID', 'PersonID']].drop_duplicates()
@@ -191,27 +233,23 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
             # Overwrite with PersonID-enriched versions
             wos_author_pid.to_csv(os.path.join(output_dir,'Author.csv'), index=False)
             articleauthor_pid.to_csv(os.path.join(output_dir,'ArticleAuthor.csv'), index=False)
-            print("9.2. Added PersonID to Author and ArticleAuthor")
         except Exception as e:
-            print(f"[WARN] Author consolidation failed: {e}")
+            warn(f"The name variants of the authors could not be grouped: {e}")
 
         # Get country affiliation
         country_codes_file = path_country
         affiliation_0 = fill_missing_affiliations(wos_author_affiliation_no_country)
         affiliation = extract_countries(affiliation_0, path_country)
-        print("10. Affiliation countries extracted")
+        done("Countries found in the affiliations")
         affiliation.to_csv(os.path.join(output_dir,'Affiliation.csv'), index=False)
 
         article = get_article_entity(wos_df_3)
-        print("11. Article entity obtained")
+        done("Article table ready", count(len(article), "work"))
         article.to_csv(os.path.join(output_dir,'Article.csv'), index=False)
 
     else:
-        print("""
-              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-                    No WoS file has been entered
-              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-              """)
+        section("Web of Science")
+        messages.info("No file selected. Skipped")
     
     
     if path_scopus:
@@ -224,11 +262,7 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         if not os.path.exists(output_dir):
             os.makedirs(output_dir)
 
-        print("""
-              ===============================
-                Reading Scopus file...
-              ===============================
-              """)
+        section("Scopus")
         
         # Load Scimago df
         scimago = pd.read_csv(path_scimago)
@@ -237,8 +271,9 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         scopus_df = scopus_csv_to_df(path_scopus, scimago)
         scopus_df.to_csv(os.path.join(output_dir,'1_temp_scopus_df.csv'), index=False)
         # scopus_df = pd.read_csv(os.path.join(output_dir,'1_temp_scopus_df.csv'))
-        print("1. Scopus DataFrame created")
+        done("File read", count(len(scopus_df), "record"))
 
+        working("Asking OpenAlex for the authors")
         # Enrich Scopus main articles with OpenAlex authors (names uppercase ASCII, ORCID, IDs)
         scopus_df = enrich_scopus_with_openalex_authors(
             scopus_df,
@@ -249,49 +284,51 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         )
         scopus_df.to_csv(os.path.join(output_dir,'2-1_temp_scopus_df_openalex_authors.csv'), index=False)
         # scopus_df = pd.read_csv(os.path.join(output_dir,'2-1_temp_scopus_df_openalex_authors.csv'))
-        print("2. Scopus authors enriched with OpenAlex (names/ORCID/IDs)")
+        done("Authors completed with OpenAlex")
 
         
         # Extract references
+        working("Asking OpenAlex for the reference lists")
         extraction_linksref_openalex = generate_references_column(scopus_df, API_KEY_OPENALEX)
         extraction_linksref_openalex.to_csv(os.path.join(output_dir,'3_temp_extraction_linksref_openalex.csv'), index=False)
         # extraction_linksref_openalex = pd.read_csv(os.path.join(output_dir,'3_temp_extraction_linksref_openalex.csv'))
-        print("3. Scopus references extracted")
+        done("Reference lists received")
 
         # Enrich references with OpenAlex
+        working("Asking OpenAlex for the cited references. This can take long")
         enrich_ref = openalex_enrich_ref(extraction_linksref_openalex, API_KEY_OPENALEX)
         enrich_ref.to_csv(os.path.join(output_dir,'4_temp_extraction_linksref_openalex_enriched.csv'), index=False)
         # enrich_ref = pd.read_csv(os.path.join(output_dir,'4_temp_extraction_linksref_openalex_enriched.csv'))
         enrich_ref = enrich_ref.rename(columns={'orcids': 'orcid'})
-        print("4. Scopus references enriched with OpenAlex")
+        done("References completed with OpenAlex", count(len(enrich_ref), "reference"))
 
 
 
         df_enriched_1 = fill_source_title_from_scimago(enrich_ref, scimago)
         df_enriched_1.to_csv(os.path.join(output_dir,'5_temp_extraction_linksref_openalex_sourcetitle.csv'), index=False)
         # df_enriched_1 = pd.read_csv(os.path.join(output_dir,'5_temp_extraction_linksref_openalex_sourcetitle.csv'))
-        print("5. 'source_title' column filled from Scimago")
+        done("Journal abbreviations filled with Scimago")
 
         # Generate SR_ref
         df_with_sr = generate_SR_ref(df_enriched_1)
         df_with_sr.to_csv(os.path.join(output_dir,'6_scopus_ref_enriched.csv'), index=False)
         # df_with_sr = pd.read_csv(os.path.join(output_dir,'6_scopus_ref_enriched.csv'))
-        print("6. 'SR_ref' column generated with format: FIRSTAUTHOR, YEAR, SOURCE_TITLE")
+        done("Reference keys built")
 
         # Generate Citation DataFrame
         scopus_citation = citation_scopus(df_with_sr)
         scopus_citation.to_csv(os.path.join(output_dir,'Citation.csv'), index=False)
         # scopus_citation = pd.read_csv(os.path.join(output_dir,'Citation.csv'))
-        print("7. Scopus citation DataFrame generated")
+        done("Citation table ready", count(len(scopus_citation), "citation"))
 
         # Enrich references with journal abbreviation
         scopus_df_3 = merge_scopus_ref(scopus_df, df_with_sr)
-        print("8. Scopus and references DataFrames merged")
+        done("Articles and references joined")
 
         scopus_df_3 = fill_author_from_full_names(scopus_df_3)
         scopus_df_3.to_csv(os.path.join(output_dir,'7_temp_scopus_df_3.csv'), index=False)
         # scopus_df_3 = pd.read_csv(os.path.join(output_dir,'7_temp_scopus_df_3.csv'))
-        print("8.1. Author names filled from full names")
+        done("Author names completed")
 
         # Extract country from affiliations (similar to WoS)
         def _extract_country_from_aff(aff_str: str) -> str:
@@ -312,7 +349,7 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         article = scopus_get_article_entity(scopus_df_3)
         article.to_csv(os.path.join(output_dir,'Article.csv'), index=False)
         # article = pd.read_csv(os.path.join(output_dir,'Article.csv'))
-        print("9. Article entity obtained")
+        done("Article table ready", count(len(article), "work"))
 
         ##############################################
         #           Scimago Dataframe
@@ -323,13 +360,13 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         scopus_df_4 = standarize_journal_data(scopus_df_3)
         scopus_df_4.to_csv(os.path.join(output_dir,'8_temp_scopus_df_4.csv'), index=False)
         # scopus_df_4 = pd.read_csv(os.path.join(output_dir,'8_temp_scopus_df_4.csv'))
-        print("10. Standardize Scopus journal data")
+        done("Journal names standardized")
 
         # Fill missing ISSN with Scimago
         scopus_df_5 = fill_missing_issn_eissn_with_scimago(scopus_df_4, scimago)
         scopus_df_5.to_csv(os.path.join(output_dir,'9_temp_scopus_df_5.csv'), index=False)
         # scopus_df_5 = pd.read_csv(os.path.join(output_dir,'9_temp_scopus_df_5.csv'))
-        print("11. Filled missing ISSN/EISSN with Scimago")
+        done("Missing ISSN filled with Scimago")
 
         # Adjust scopus_df_5
         scopus_df_5 = scopus_df_5.rename(columns={'issn':'eissn'})
@@ -342,13 +379,13 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         # Add SR and attach Scimago IDs
         scopus_df_6 = aggregate_sr_and_attach_scimago_ids(scopus_df_5, scimago)
         scopus_df_6.to_csv(os.path.join(output_dir,'10_temp_scopus_df_6.csv'), index=False)
-        print("12. SR added and Scimago IDs attached")
+        done("Journals linked to Scimago")
 
         # Resolve duplicate source IDs
         journal, scimago_raw = resolve_duplicate_sourceids(scopus_df_6)
         journal.to_csv(os.path.join(output_dir,'Journal.csv'), index=False)
         scimago_raw.to_csv(os.path.join(output_dir,'scimago_raw.csv'), index=False)
-        print("13. Duplicate source IDs resolved in Scopus")
+        done("Duplicate journals resolved", count(len(journal), "journal"))
         
         scopus_df_3['year'] = pd.to_numeric(scopus_df_3['year'], errors='coerce')
         scopus_df_3['year'] = scopus_df_3['year'].dropna().astype(int).astype(str).reindex(scopus_df_3.index)
@@ -359,7 +396,7 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         # Enrich with Scimago
         scimagodb = add_year_and_scimago_info(scimago_raw, scopus_df_3, scimago)
         scimagodb.to_csv(os.path.join(output_dir,'scimagodb.csv'), index=False)
-        print("14. Year and Scimago information added to scimagodb")
+        done("Scimago metrics added")
 
         ##############################################
         #        Author Dataframes
@@ -368,19 +405,19 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
         # Get author data
         scopus_author_raw = get_scopus_author_data(scopus_df_3)
         scopus_author_raw.to_csv(os.path.join(output_dir,'scopus_author_raw.csv'), index=False)
-        print("15. 'scopus_author_raw' generated")
+        done("Authors extracted")
 
         # Enrich author data
         scopus_author_enriched = enrich_scopus_author_data(scopus_author_raw)
         scopus_author_enriched.to_csv(os.path.join(output_dir,'scopus_author_enriched.csv'), index=False)
-        print("16. Enriched 'scopus_author_raw'")
+        done("Author data completed")
 
 
         # Merge Scopus and author data
         scopus_author, articleauthor_scopus, scopus_author_affiliation_no_country = unify_author_fullname_and_orcid(scopus_author_enriched)
         scopus_author.to_csv(os.path.join(output_dir,'Author.csv'), index=False)
         articleauthor_scopus.to_csv(os.path.join(output_dir,'ArticleAuthor.csv'), index=False)
-        print("17. Scopus_author, articleauthor_scopus, and scopus_author_affiliation generated")
+        done("Authors and affiliations separated", count(len(scopus_author), "author"))
 
 
         # Consolidate Scopus authors and propagate PersonID
@@ -394,48 +431,35 @@ def preprocessing_df(path_wos=None, path_scopus=None, path_scimago=None, path_co
             articleauthor_scopus_pid = articleauthor_scopus.merge(alias_map, on='AuthorID', how='left')
             scopus_author_pid.to_csv(os.path.join(output_dir,'Author.csv'), index=False)
             articleauthor_scopus_pid.to_csv(os.path.join(output_dir,'ArticleAuthor.csv'), index=False)
-            print("17.1. Consolidation of authors (Scopus) generated and PersonID propagated")
+            done("Name variants of each author grouped", count(len(author_person), "person", "people"))
         except Exception as e:
-            print(f"[WARN] Failed the consolidation of authors (Scopus): {e}")
+            warn(f"The name variants of the authors could not be grouped: {e}")
 
         # Get country affiliation
         country_codes_file = path_country
         affiliation_0 = fill_missing_affiliations(scopus_author_affiliation_no_country)
         affiliation = extract_countries(affiliation_0, country_codes_file)
         affiliation.to_csv(os.path.join(output_dir,'Affiliation.csv'), index=False)
-        print("18. Affiliation countries extracted")
+        done("Countries found in the affiliations")
 
         # Consolidated All_* outputs when both sources are available
         try:
             if path_wos:
                 base_dir_w = os.path.dirname(path_wos[0]) if isinstance(path_wos, list) else os.path.dirname(path_wos)
                 all_dir = os.path.join(base_dir_w, 'all_data_wos_scopus')
+                section("Web of Science + Scopus")
                 merge_all_entities(wos_output_dir, scopus_output_dir, all_dir)
-                print("20. All_* (WoS+Scopus) generated in 'all_data_wos_scopus'")
-                canon_dir = all_dir + "_canonical"
-                canonicalize_ids(all_dir, canon_dir)
-                copy_unchanged_tables(all_dir, canon_dir)
-                print("21. Canonical IDs written to 'all_data_wos_scopus_canonical'")
+                done("Tables of both sources merged")
+                working("Unifying the variants of each work")
+                _write_canonical_ids(all_dir, all_dir + "_canonical")
         except Exception as e:
-            print(f"[ERROR] Failed to merge WoS+Scopus or canonicalize IDs: {e}")
+            messages.error(f"The tables of WoS and Scopus could not be merged: {e}")
             raise
 
     else:
-        print("""
-              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-                No Scopus file has been entered
-              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-              """) 
- 
-    if path_wos and path_scopus:
+        section("Scopus")
+        messages.info("No file selected. Skipped")
 
-        print("""
-              =================================================
-               Both WoS and Scopus files have been processed.
-              =================================================
-              """)
-
-    
     return None
 
 # preprocesing_df(r"path_wos" or [r"path_wos",r"path_wos_2"], r"path_scopus")
