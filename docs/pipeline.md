@@ -15,13 +15,15 @@ This document summarizes the end‑to‑end WoS preprocessing flow and main arti
 3) References extraction + enrichment
    - `get_wos_references(wos_df)` → `wos_references` (final_df) + `wos_citation`
    - `enrich_references_with_openalex(wos_references)` → `wos_ref_enriched`
-     - `author_full_names` in UPPERCASE ASCII
+     - `author_full_names` as WoS writes them: `FANG, YULIN; QURESHI, ISRAR`
+     - `affiliations`: `[FANG, YULIN] CITY UNIVERSITY OF HONG KONG, HK; ...`
      - `affiliation_2` (OpenAlex institutions, UPPERCASE ASCII)
      - `author_id_openalex`, `openalex_work_id`
 
 4) Merge main articles + references
    - `merge_wos_ref(wos_df, wos_ref_enriched)` → `wos_df_3`
-   - Adds `ismainarticle` and keeps both `affiliations` (WoS main) and `affiliation_2` (references).
+   - Fills `author` of the references with the OpenAlex authors or, without them, the person cited first (institutions are left empty)
+   - Adds `ismainarticle` and keeps both `affiliations` and `affiliation_2`.
 
 5) Journal metadata (Scimago)
    - `standarize_journal_data` → `wos_df_4`
@@ -56,7 +58,7 @@ This document summarizes the end‑to‑end WoS preprocessing flow and main arti
 
 ## Affiliation Columns
 
-- `affiliations` (WoS main only): bracketed, per‑author format `[LAST, FIRST] AFFIL; ...`.
+- `affiliations`: bracketed, per‑author format `[LAST, FIRST] AFFIL; ...`. It comes from WoS in the main articles and from OpenAlex, with the country code at the end, in the references.
 - `affiliation_2` (references only): OpenAlex institutions, UPPERCASE ASCII, `;` separated.
 
 ## Notes

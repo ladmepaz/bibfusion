@@ -1,7 +1,7 @@
 import pandas as pd
 import re
 
-from .orcid_utils import match_orcids_by_name, split_aligned
+from .orcid_utils import compatible_names, match_orcids_by_name, split_aligned
 
 
 def get_wos_author_data(wos_df_3: pd.DataFrame) -> pd.DataFrame:
@@ -221,7 +221,7 @@ def get_wos_author_data(wos_df_3: pd.DataFrame) -> pd.DataFrame:
                 author_name_std = standardize_author_fullname(author_name)
                 affiliations.append({
                     'AuthorFullName': author_name_std,
-                    'Affiliation': affiliation.strip()
+                    'Affiliation': affiliation.strip().rstrip(';').rstrip()
                 })
         return affiliations
 
@@ -240,6 +240,10 @@ def get_wos_author_data(wos_df_3: pd.DataFrame) -> pd.DataFrame:
             affiliation_name_std = standardize_name_for_matching(affiliation['AuthorFullName'])
             if author_full_name_std == affiliation_name_std:
                 return affiliation['Affiliation']
+        # Otherwise, the only name that can be the same person: 'FANG, Y' for 'FANG, YULIN'
+        similar = [a for a in row['AffiliationsList'] if compatible_names(row['AuthorFullName'], a['AuthorFullName'])]
+        if len({a['AuthorFullName'] for a in similar}) == 1:
+            return similar[0]['Affiliation']
         return ''
 
     authors_df['Affiliation'] = authors_df.apply(get_author_affiliation, axis=1)
