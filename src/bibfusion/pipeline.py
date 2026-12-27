@@ -37,6 +37,7 @@ from .modules import aggregate_sr_and_attach_scimago_ids # Aggregates SR and att
 from .modules import fill_missing_issn_eissn_with_scimago # Fills missing ISSN/EISSN with Scimago
 from .modules import resolve_duplicate_sourceids # Resolves duplicate source IDs in WoS
 from .modules import add_year_and_scimago_info # Adds year and Scimago info to scimagodb
+from .modules.author_affiliations import build_author_affiliation_edges  # All the affiliations of each author
 from .modules import merge_all_entities  # Merge WoS + Scopus entities into consolidated All_* CSVs
 from .modules import consolidate_authors  # Consolidate authors into person-level identities
 from .modules.canonical_ids import run as canonicalize_ids, copy_unchanged_tables  # Canonical cited-work IDs (issue #84)
@@ -224,6 +225,11 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         # wos_author_raw = pd.read_csv(os.path.join(output_dir,'7_temp_wos_author_raw.csv'))
         done("Authors extracted")
         
+        # All the affiliations of each author
+        author_affiliation_edges = build_author_affiliation_edges(wos_author_raw, wos_df_3)
+        author_affiliation_edges.to_csv(os.path.join(output_dir,'AuthorAffiliationEdge.csv'), index=False)
+        done("Affiliations of each author listed", count(len(author_affiliation_edges), "affiliation"))
+
         # Enrich author data
         wos_author_enriched = enrich_wos_author_data(wos_author_raw)
         wos_author_enriched.to_csv(os.path.join(output_dir,'8_temp_wos_author_enriched.csv'), index=False)

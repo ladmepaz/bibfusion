@@ -3,6 +3,7 @@ from typing import Optional, List
 import pandas as pd
 
 from .. import openalex
+from .author_affiliations import institution_texts, wos_affiliations
 from .author_names import openalex_names_to_wos, to_upper_ascii
 from .orcid_utils import join_aligned, split_aligned
 
@@ -60,6 +61,7 @@ def enrich_wos_with_openalex_authors(
         for col in [
             'author_id_openalex',
             'openalex_work_id',
+            'affiliations_openalex',
         ]:
             if col not in df.columns:
                 df[col] = pd.NA
@@ -104,7 +106,9 @@ def enrich_wos_with_openalex_authors(
             if replace and names:
                 if uppercase_ascii:
                     wos_names = df.at[idx, 'author_full_names'] if 'author_full_names' in df.columns else ''
-                    names_str = _join_semicolon(openalex_names_to_wos(names, split_aligned(wos_names)))
+                    names_wos = openalex_names_to_wos(names, split_aligned(wos_names))
+                    names_str = _join_semicolon(names_wos)
+                    df.at[idx, 'affiliations_openalex'] = wos_affiliations(names_wos, institution_texts(data)) or pd.NA
                 # Author full names
                 if 'author_full_names' in df.columns:
                     if 'author_full_names_raw' not in df.columns:
