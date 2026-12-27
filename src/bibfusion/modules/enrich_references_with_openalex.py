@@ -115,7 +115,8 @@ def enrich_references_with_openalex(df, API_KEY_OPENALEX):
             pd.DataFrame: DataFrame with enriched document information
     """
     results = []
-    
+    openalex.prefetch([f"doi:{d}" for d in df.get('doi', pd.Series()).dropna() if d not in ('', '-')], API_KEY_OPENALEX)
+
     for index, row in df.iterrows():
         # Checks whether it has a DOI
         if 'doi' not in row or pd.isna(row['doi']) or row['doi'] == '' or row['doi'] == '-':

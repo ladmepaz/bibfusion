@@ -87,10 +87,14 @@ class Progress:
         return MISSING if row is None else json.loads(zlib.decompress(row[0]))
 
     def put(self, work_id, work):
+        self.put_many({work_id: work})
+
+    def put_many(self, works):
         # One commit for each answer, so that not even a power cut loses what was received
         with self._db:
-            self._db.execute(
-                "INSERT OR REPLACE INTO works VALUES (?, ?)", (work_id, zlib.compress(json.dumps(work).encode()))
+            self._db.executemany(
+                "INSERT OR REPLACE INTO works VALUES (?, ?)",
+                [(work_id, zlib.compress(json.dumps(work).encode())) for work_id, work in works.items()],
             )
 
     def close(self):

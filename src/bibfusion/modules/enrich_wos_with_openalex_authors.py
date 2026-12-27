@@ -66,6 +66,7 @@ def enrich_wos_with_openalex_authors(
             if col not in df.columns:
                 df[col] = pd.NA
 
+    openalex.prefetch([f"doi:{d}" for d in map(_clean_doi, df['doi']) if d], API_KEY_OPENALEX)
     for idx, doi_raw in df['doi'].items():
         doi = _clean_doi(doi_raw)
         if not doi:

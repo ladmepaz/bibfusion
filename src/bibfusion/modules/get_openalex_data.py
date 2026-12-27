@@ -155,6 +155,12 @@ def openalex_enrich_ref(df: pd.DataFrame, API_KEY_OPENALEX: str, exclude_books: 
     if 'cited_references' not in df.columns:
         raise ValueError("Missing 'cited_references' column. Run generate_references_column first.")
     
+    prefetch_ids = []
+    for refs in df['cited_references']:
+        if isinstance(refs, list):
+            prefetch_ids += [url.rstrip('/').split('/')[-1] for url in refs]
+    openalex.prefetch(prefetch_ids, API_KEY_OPENALEX)
+
     rows = []
     dropped = []
     for _, row in df.iterrows():
