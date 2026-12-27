@@ -256,7 +256,7 @@ def merge_citation(
     scopus_article: pd.DataFrame,
     doi_to_primary_sr: Dict[str, str]
 ) -> pd.DataFrame:
-    def remap_sr_with_doi(df: pd.DataFrame, map_sr_doi: Dict[str, str], source: str) -> pd.DataFrame:
+    def remap_sr_with_doi(df: pd.DataFrame, articles: pd.DataFrame, map_sr_doi: Dict[str, str], source: str) -> pd.DataFrame:
         """
         First remap SR using DOI -> primary SR map; keep source label for tie-breaking later.
         """
@@ -273,7 +273,14 @@ def merge_citation(
                 return sr
             out['SR'] = out['SR'].map(map_sr)
         if 'SR_ref' in out.columns:
-            out['SR_ref'] = out['SR_ref'].astype(str)
+            # The cited work is also renamed, or it would point to an article that is no longer in the table.
+            # An SR shared by several DOIs is left as it is: it does not say which of them was cited
+            dois = articles.assign(doi=articles['doi'].apply(normalize_doi)).query("doi != ''").groupby('SR')['doi']
+            new_sr = {
+                str(sr): doi_to_primary_sr.get(doi) or str(sr)
+                for sr, doi in dois.first()[dois.nunique() == 1].items()
+            }
+            out['SR_ref'] = out['SR_ref'].astype(str).map(lambda sr: new_sr.get(sr, sr))
         return out
 
     def clean_sr(sr: str) -> str:
@@ -330,8 +337,8 @@ def merge_citation(
 
     map_w = _sr_to_doi(wos_article)
     map_s = _sr_to_doi(scopus_article)
-    w = remap_sr_with_doi(wos_citation, map_w, 'wos')
-    s = remap_sr_with_doi(scopus_citation, map_s, 'scopus')
+    w = remap_sr_with_doi(wos_citation, wos_article, map_w, 'wos')
+    s = remap_sr_with_doi(scopus_citation, scopus_article, map_s, 'scopus')
     combined = pd.concat([x for x in [w, s] if x is not None], ignore_index=True, sort=False)
 
     if combined.empty:
