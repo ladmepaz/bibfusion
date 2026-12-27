@@ -1,16 +1,8 @@
 import pandas as pd
 
 from .. import messages, openalex
+from .author_affiliations import institution_texts, wos_affiliations
 from .author_names import cited_author_to_wos, openalex_names_to_wos, to_upper_ascii
-
-def _wos_affiliations(names, institutions):
-    """Affiliations as WoS writes them: '[FANG, YULIN] CITY UNIVERSITY OF HONG KONG, HK; ...'."""
-    blocks = []
-    for name, places in zip(names, institutions):
-        for place in places:
-            text = f"{place['display_name']}, {place['country_code']}" if place.get("country_code") else place["display_name"]
-            blocks.append(f"[{name}] {to_upper_ascii(text).replace('[', '(').replace(']', ')')}")
-    return "; ".join(blocks)
 
 # Enrich references with OpenAlex
 def get_paper_info_from_doi(
@@ -95,7 +87,7 @@ def get_paper_info_from_doi(
         "authors": authors,
         "author_full_names": author_full_names_str,
         "orcid": "; ".join(orcids),
-        "affiliations": _wos_affiliations(author_full_names, institutions),
+        "affiliations": wos_affiliations(author_full_names, institution_texts(data)),
         "affiliation_2": affiliation_2_str,
         "title": title,
         "source_title": source_title,

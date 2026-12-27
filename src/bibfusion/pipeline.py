@@ -6,6 +6,7 @@ from .modules import wos_txt_to_df  # Converts WoS .txt files to DataFrame
 from .modules import get_wos_references  # Extracts bibliographic references from WoS
 from .modules import merge_wos_ref  # Merges WoS references (multiple sources or duplicates)
 from .modules import get_wos_author_data  # Gets author data from WoS
+from .modules.author_affiliations import build_author_affiliation_edges  # All the affiliations of each author
 from .modules import enrich_wos_author_data  # Enriches WoS author data
 from .modules import get_article_entity  # Gets article entity from WoS
 from .modules import enrich_references_with_openalex # General reference enrichment with OpenAlex
@@ -228,6 +229,11 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         # wos_author_raw = pd.read_csv(os.path.join(output_dir,'7_temp_wos_author_raw.csv'))
         done("Authors extracted")
         
+        # All the affiliations of each author
+        author_affiliation_edges = build_author_affiliation_edges(wos_author_raw, wos_df_3)
+        author_affiliation_edges.to_csv(os.path.join(output_dir,'AuthorAffiliationEdge.csv'), index=False)
+        done("Affiliations of each author listed", count(len(author_affiliation_edges), "affiliation"))
+
         # Enrich author data
         wos_author_enriched = enrich_wos_author_data(wos_author_raw)
         wos_author_enriched.to_csv(os.path.join(output_dir,'8_temp_wos_author_enriched.csv'), index=False)

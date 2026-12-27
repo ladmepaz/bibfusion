@@ -44,6 +44,10 @@ This document summarizes the end‑to‑end WoS preprocessing flow and main arti
    - `get_wos_author_data(wos_df_3)` → `wos_author_raw`
      - Per‑author: `SR`, `AuthorOrder`, `AuthorName`, `AuthorFullName`, `Affiliation`, `CorrespondingAuthor`, `Orcid`, `ResearcherID`, `Email`
      - Also: `OpenAlexAuthorID`, `openalex_work_id`
+     - `Affiliation` is the first affiliation of the author and `AffiliationsAll` has all of them
+   - `build_author_affiliation_edges(wos_author_raw, wos_df_3)` → `AuthorAffiliationEdge.csv`, one row per author and affiliation:
+     `SR`, `openalex_work_id`, `AuthorOrder`, `AuthorFullName`, `OpenAlexAuthorID`, `AffiliationRaw`, `affiliation_rank`, `is_primary`, `source`
+     - `source`: `wos_affiliations`, else `openalex`, else `affiliation_2` (only for works with one author)
    - `enrich_wos_author_data` → `wos_author_enriched`
    - `unify_author_fullname_and_orcid` →
      - `Author.csv`: unified names/ORCID, stable `AuthorID` (prefers ORCID → OpenAlex → NAME)
