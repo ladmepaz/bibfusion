@@ -210,7 +210,7 @@ Select the files: each one is checked as soon as you choose it, and the result a
 4. **Results folder** — it can be written, and no previous result is open in another program such as Excel.
 5. **OpenAlex** — the API key is accepted. A missing key or no connection is a warning, not an error.
 
-The key is read from `OPENALEX_API_KEY` if it is set, and it is never saved.
+By default the key is used once and leaves the window when the run starts. On Windows, **Remember key on this PC** saves it in the Windows Credential Manager after OpenAlex accepts it, and **Delete saved key** removes it. If no key is saved, the window reads `OPENALEX_API_KEY`.
 
 While it runs, the window shows the current step, the elapsed time and the number of OpenAlex queries. The bar moves only while the process is really working.
 

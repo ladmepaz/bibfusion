@@ -10,24 +10,36 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
-from . import preflight
+from . import credentials, preflight
 
 SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(os.path.dirname(SRC_DIR), "data")
 
 FONT = "Segoe UI" if sys.platform == "win32" else "Helvetica"
-BACKGROUND, CARD, BORDER = "#f3f5f8", "#ffffff", "#d5dbe3"
-TEXT, MUTED = "#1b2430", "#5c6877"
-ACCENT, ACCENT_DARK = "#1f5fbf", "#184b98"
+BACKGROUND, CARD, BORDER = "#f4f7fb", "#ffffff", "#d3dde8"
+TEXT, MUTED = "#1f2d3d", "#5a6878"
+ACCENT, ACCENT_DARK = "#2f6ca3", "#255685"
+HEADER, HEADER_TEXT = "#d9e7f4", "#1d4568"
+# One soft color per section: exports, reference files, OpenAlex
+SECTION_COLORS = ("#4a86bd", "#3d9488", "#8472b8")
+
+ARTICLE_AUTHORS = "by: Britto, A., Robledo, S., & Zuluaga, M. (2026)"
+ARTICLE_TITLE = (
+    "BibFusion: A Python package to integrate, deduplicate, and harmonize exported bibliographic records "
+    "from Scopus and Web of Science for bibliometric analysis"
+)
+ARTICLE_DOI = "https://doi.org/10.47909/ijsmc.342"
 
 PENDING = "pending"
 STATUS_STYLE = {
-    preflight.OK: ("\u2713", "#1a7f37"),
-    preflight.WARNING: ("!", "#8a5a00"),
-    preflight.ERROR: ("\u2715", "#c0262d"),
-    PENDING: ("\u2022", MUTED),
+    # icon, text color, soft background
+    preflight.OK: ("\u2713", "#1c6b41", "#e4f4ea"),
+    preflight.WARNING: ("!", "#7d5200", "#fdf3dc"),
+    preflight.ERROR: ("\u2715", "#ab2b32", "#fbe7e8"),
+    PENDING: ("\u2022", MUTED, "#eff3f7"),
 }
 CHECK_DELAY_MS = 600
 STEP_LINE = re.compile(r"^(\d+(?:\.\d+)*)\. ")
@@ -91,14 +103,53 @@ class App:
             "scopus": tk.StringVar(),
             "scimago": tk.StringVar(value=_default_data_file("scimago.csv")),
             "country": tk.StringVar(value=_default_data_file("country.csv")),
-            "api_key": tk.StringVar(value=os.getenv("OPENALEX_API_KEY", "")),
+            "api_key": tk.StringVar(),
         }
+        self.saved_key = self._load_key()
+        self.vars["api_key"].set(self.saved_key or os.getenv("OPENALEX_API_KEY", ""))
+        self.remember = tk.BooleanVar(value=bool(self.saved_key))
         self._build()
         for var in self.vars.values():
             var.trace_add("write", self._inputs_changed)
         root.protocol("WM_DELETE_WINDOW", self._close)
         root.after(100, self._poll)
         self.check()
+
+    # ---------- OpenAlex key ----------
+
+    def _load_key(self):
+        try:
+            return credentials.load()
+        except (OSError, UnicodeDecodeError):
+            return ""
+
+    def _store_key(self, key):
+        """Save the key in the Windows Credential Manager, or delete the saved one if key is empty."""
+        if key == self.saved_key:
+            return
+        try:
+            credentials.save(key) if key else credentials.delete()
+        except OSError as e:
+            action = "saved" if key else "deleted"
+            messagebox.showerror("BibFusion", f"The key could not be {action}: {e}", parent=self.root)
+            return
+        self.saved_key = key
+        self._show_saved_key()
+
+    def _show_saved_key(self):
+        self.forget_button.configure(state="normal" if self.saved_key else "disabled")
+
+    def _remember_changed(self):
+        if self.remember.get():
+            self.check()  # the key is saved once OpenAlex accepts it
+        else:
+            self._store_key("")
+
+    def _forget_key(self):
+        self.remember.set(False)
+        self._store_key("")
+        if not self.saved_key:
+            self.vars["api_key"].set("")
 
     # ---------- layout ----------
 
@@ -115,8 +166,9 @@ class App:
         style.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=(FONT, 9))
         style.configure("Field.TLabel", background=CARD, font=(FONT, 10, "bold"))
         style.configure("Section.TLabel", background=CARD, font=(FONT, 12, "bold"))
-        style.configure("Title.TLabel", font=(FONT, 20, "bold"))
         style.configure("Subtitle.TLabel", foreground=MUTED)
+        style.configure("Citation.TLabel", foreground=MUTED, font=(FONT, 8))
+        style.configure("Link.TLabel", foreground=ACCENT, font=(FONT, 8, "underline"))
         style.configure("Summary.TLabel", font=(FONT, 10, "bold"))
         style.configure("TEntry", fieldbackground=CARD, bordercolor=BORDER, lightcolor=CARD, padding=5)
         style.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)])
@@ -124,28 +176,48 @@ class App:
                         padding=(12, 5))
         style.map("TButton", background=[("disabled", BACKGROUND), ("active", "#e8edf4")],
                   foreground=[("disabled", "#8a94a1")])
+        style.map("Small.TButton", background=[("disabled", CARD), ("active", "#e8edf4")])
         style.configure("Accent.TButton", background=ACCENT, foreground="white", bordercolor=ACCENT,
                         lightcolor=ACCENT, darkcolor=ACCENT, font=(FONT, 11, "bold"), padding=(24, 8))
         style.map("Accent.TButton",
                   background=[("disabled", "#c3cbd6"), ("active", ACCENT_DARK)],
                   bordercolor=[("disabled", "#c3cbd6")], lightcolor=[("disabled", "#c3cbd6")],
                   darkcolor=[("disabled", "#c3cbd6")], foreground=[("disabled", "#4f5a67")])
+        style.configure("Small.TButton", font=(FONT, 9), padding=(8, 2))
         style.configure("TCheckbutton", background=CARD)
         style.map("TCheckbutton", background=[("active", CARD)])
-        style.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor="#e3e8ef",
-                        bordercolor="#e3e8ef", lightcolor=ACCENT, darkcolor=ACCENT)
+        style.configure("TSeparator", background=BORDER)
+        style.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor="#dfe8f1",
+                        bordercolor="#dfe8f1", lightcolor=ACCENT, darkcolor=ACCENT)
 
     def _build(self):
         self._build_styles()
         self.root.title("BibFusion")
         self.root.configure(background=BACKGROUND)
         width = min(self._px(860), self.root.winfo_screenwidth())
-        height = min(self._px(690), self.root.winfo_screenheight() - self._px(80))
+        height = min(self._px(730), self.root.winfo_screenheight() - self._px(80))
         self.root.geometry(f"{width}x{height}")
-        self.root.minsize(min(self._px(680), width), min(self._px(600), height))
+        self.root.minsize(min(self._px(730), width), min(self._px(690), height))
+        self._build_citation()
         self.setup_page = self._build_setup_page()
         self.run_page = self._build_run_page()
         self._show(self.setup_page)
+
+    def _build_citation(self):
+        """Footer of every page: the article to cite, with its DOI as a link."""
+        bar = ttk.Frame(self.root, padding=(self._px(24), 0, self._px(24), self._px(8)))
+        bar.pack(side="bottom", fill="x")
+        ttk.Separator(bar).pack(fill="x", pady=(0, self._px(5)))
+        line = ttk.Frame(bar)
+        line.pack(fill="x")
+        ttk.Label(line, text=ARTICLE_AUTHORS, style="Citation.TLabel").pack(side="left")
+        link = ttk.Label(line, text=ARTICLE_DOI, style="Link.TLabel", cursor="hand2", takefocus=True)
+        link.pack(side="left", padx=self._px(8))
+        for event in ("<Button-1>", "<Return>"):
+            link.bind(event, lambda _: webbrowser.open(ARTICLE_DOI))
+        title = ttk.Label(bar, text=ARTICLE_TITLE, style="Citation.TLabel")
+        title.pack(fill="x")
+        title.bind("<Configure>", lambda e: title.configure(wraplength=e.width))
 
     def _show(self, page):
         for other in (self.setup_page, self.run_page):
@@ -153,22 +225,37 @@ class App:
         page.pack(fill="both", expand=True)
 
     def _page(self, title, subtitle):
-        page = ttk.Frame(self.root, padding=(self._px(24), self._px(14)))
-        title_label = ttk.Label(page, text=title, style="Title.TLabel")
+        """A page with a colored header. Returns the page, its body and the header parts."""
+        page = ttk.Frame(self.root)
+        header = tk.Frame(page, background=HEADER, padx=self._px(24), pady=self._px(9))
+        header.pack(fill="x")
+        title_label = tk.Label(header, text=title, background=HEADER, foreground=HEADER_TEXT,
+                               font=(FONT, 18, "bold"), borderwidth=0)
         title_label.pack(anchor="w")
-        subtitle_label = ttk.Label(page, text=subtitle, style="Subtitle.TLabel")
-        subtitle_label.pack(anchor="w", pady=(0, self._px(10)))
-        return page, title_label, subtitle_label
+        subtitle_label = tk.Label(header, text=subtitle, background=HEADER, foreground=TEXT,
+                                  font=(FONT, 10), borderwidth=0)
+        subtitle_label.pack(anchor="w")
+        body = ttk.Frame(page, padding=(self._px(24), self._px(12), self._px(24), self._px(8)))
+        body.pack(fill="both", expand=True)
+        return page, body, (header, title_label, subtitle_label)
 
-    def _card(self, page, title, hint):
-        card = ttk.Frame(page, style="Card.TFrame", padding=(self._px(16), self._px(10)))
-        card.pack(fill="x", pady=(0, self._px(10)))
+    def _color_run_header(self, foreground, background):
+        for widget in self.run_header:
+            widget.configure(background=background)
+        self.run_title.configure(foreground=foreground)
+
+    def _card(self, body, title, hint, color):
+        outer = ttk.Frame(body, style="Card.TFrame", padding=1)
+        outer.pack(fill="x", pady=(0, self._px(9)))
+        tk.Frame(outer, background=color, width=self._px(5)).pack(side="left", fill="y")
+        card = ttk.Frame(outer, style="Inner.TFrame", padding=(self._px(14), self._px(7)))
+        card.pack(side="left", fill="both", expand=True)
         card.columnconfigure(1, weight=1)
         head = ttk.Frame(card, style="Inner.TFrame")
-        head.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, self._px(4)))
-        ttk.Label(head, text=title, style="Section.TLabel").pack(side="left")
+        head.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, self._px(4)))
+        ttk.Label(head, text=title, style="Section.TLabel", foreground=color).pack(side="left")
         ttk.Label(head, text=hint, style="Muted.TLabel").pack(side="left", padx=self._px(10))
-        return card
+        return card, head
 
     def _row(self, card, index, field, label, button=None):
         """One input: label, entry, optional widget on the right, and its status below."""
@@ -178,9 +265,9 @@ class App:
         entry.grid(row=row, column=1, sticky="ew")
         if button:
             button.grid(row=row, column=2, padx=(self._px(8), 0))
-        status = ttk.Label(card, style="Muted.TLabel")
-        status.grid(row=row + 1, column=1, columnspan=2, sticky="ew", pady=(1, self._px(5)))
-        status.bind("<Configure>", lambda e: status.configure(wraplength=e.width))
+        status = ttk.Label(card, style="Muted.TLabel", padding=(self._px(6), 1))
+        status.grid(row=row + 1, column=1, columnspan=2, sticky="ew", pady=(self._px(2), self._px(5)))
+        status.bind("<Configure>", lambda e: status.configure(wraplength=e.width - self._px(14)))
         self.rows[field] = status
         return entry
 
@@ -197,23 +284,35 @@ class App:
         return ttk.Button(card, text="Browse\u2026", command=browse)
 
     def _build_setup_page(self):
-        page, _, _ = self._page("BibFusion", "Merge and enrich your Web of Science and Scopus exports.")
+        page, body, _ = self._page("BibFusion", "Merge and enrich your Web of Science and Scopus exports.")
 
-        card = self._card(page, "1. Your exports", "Select at least one. WoS accepts several files.")
+        card, _ = self._card(
+            body, "1. Your exports", "Select at least one. WoS accepts several files.", SECTION_COLORS[0]
+        )
         self._row(card, 0, "wos", "WoS (.txt)", self._browse_button(card, "wos", ".txt"))
         self._row(card, 1, "scopus", "Scopus (.csv)", self._browse_button(card, "scopus", ".csv"))
 
-        card = self._card(page, "2. Reference files", "Both are required.")
+        card, _ = self._card(body, "2. Reference files", "Both are required.", SECTION_COLORS[1])
         self._row(card, 0, "scimago", "Scimago (.csv)", self._browse_button(card, "scimago", ".csv"))
         self._row(card, 1, "country", "Country (.csv)", self._browse_button(card, "country", ".csv"))
 
-        card = self._card(page, "3. OpenAlex", "Adds authors, ORCID and references. The key is not saved.")
+        card, head = self._card(body, "3. OpenAlex", "Adds authors, ORCID and references.", SECTION_COLORS[2])
         show = tk.BooleanVar()
         toggle = ttk.Checkbutton(card, text="Show", variable=show)
         key = self._row(card, 0, "api_key", "API key", toggle)
         toggle.configure(command=lambda: key.configure(show="" if show.get() else "\u2022"))
 
-        footer = ttk.Frame(page)
+        self.forget_button = ttk.Button(
+            head, text="Delete saved key", style="Small.TButton", command=self._forget_key
+        )
+        self._show_saved_key()
+        if credentials.AVAILABLE:
+            self.forget_button.pack(side="right")
+            ttk.Checkbutton(
+                head, text="Remember key on this PC", variable=self.remember, command=self._remember_changed
+            ).pack(side="right", padx=self._px(10))
+
+        footer = ttk.Frame(body)
         footer.pack(fill="x", pady=(self._px(2), 0))
         self.start_button = ttk.Button(
             footer, text="Start", style="Accent.TButton", command=self.start, state="disabled"
@@ -227,16 +326,17 @@ class App:
         return page
 
     def _build_run_page(self):
-        page, self.run_title, self.run_step = self._page("Running", "")
-        self.progress = ttk.Progressbar(page, mode="indeterminate")
+        page, body, self.run_header = self._page("Running", "")
+        _, self.run_title, self.run_step = self.run_header
+        self.progress = ttk.Progressbar(body, mode="indeterminate")
         self.progress.pack(fill="x")
-        self.activity = ttk.Label(page, style="Summary.TLabel")
+        self.activity = ttk.Label(body, style="Summary.TLabel")
         self.activity.pack(anchor="w", pady=(self._px(8), 0))
-        self.elapsed = ttk.Label(page, style="Subtitle.TLabel")
+        self.elapsed = ttk.Label(body, style="Subtitle.TLabel")
         self.elapsed.pack(anchor="w", pady=(0, self._px(8)))
 
         # Packed before the log so that a small window never hides the buttons
-        footer = ttk.Frame(page)
+        footer = ttk.Frame(body)
         footer.pack(side="bottom", fill="x", pady=(self._px(12), 0))
         self.back_button = ttk.Button(footer, text="Back to files", command=self._back)
         self.back_button.pack(side="left")
@@ -246,7 +346,7 @@ class App:
             footer, text="Open results", style="Accent.TButton", command=self._open_results
         )
 
-        box = ttk.Frame(page, style="Card.TFrame", padding=1)
+        box = ttk.Frame(body, style="Card.TFrame", padding=1)
         box.pack(fill="both", expand=True)
         scroll = ttk.Scrollbar(box)
         scroll.pack(side="right", fill="y")
@@ -283,6 +383,8 @@ class App:
         }
 
     def _inputs_changed(self, *_):
+        if self.process:
+            return  # the key is cleared while running; checks would touch the results being written
         self.check_id += 1
         self.start_button.configure(state="disabled")
         self.summary.configure(text="Checking\u2026", foreground=MUTED)
@@ -320,8 +422,8 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def _set_status(self, field, status, message):
-        icon, color = STATUS_STYLE[status]
-        self.rows[field].configure(text=f"{icon}  {message}", foreground=color)
+        icon, color, background = STATUS_STYLE[status]
+        self.rows[field].configure(text=f"{icon}  {message}", foreground=color, background=background)
 
     def _on_check(self, check_id, result):
         if check_id != self.check_id:
@@ -344,6 +446,8 @@ class App:
         if preflight.has_errors(self.results):
             self._show_missing()
             return
+        if self.remember.get() and any(r.name == "OpenAlex" and r.status == preflight.OK for r in self.results):
+            self._store_key(inputs["api_key"])
         self.start_button.configure(state="normal")
         output = [r for r in self.results if _field_of(r) == "output" and r.status == preflight.WARNING]
         text = "Ready to start." + "".join(f" {r.message}" for r in output)
@@ -396,7 +500,10 @@ class App:
             messagebox.showerror("BibFusion", f"The process could not start: {e}", parent=self.root)
             return
 
-        self.run_inputs = inputs
+        # Without "remember", the key is used once: it goes to the process and leaves the window
+        if not self.remember.get() and inputs["api_key"] != os.getenv("OPENALEX_API_KEY"):
+            self.vars["api_key"].set("")
+        self.run_inputs = {k: v for k, v in inputs.items() if k != "api_key"}
         self.stopped = False
         self.started_at = self.last_signal = time.monotonic()
         self.requests_sent = 0
@@ -404,7 +511,8 @@ class App:
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
-        self.run_title.configure(text="Running", foreground=TEXT)
+        self.run_title.configure(text="Running")
+        self._color_run_header(HEADER_TEXT, HEADER)
         self.run_step.configure(text="Starting\u2026")
         self.open_button.pack_forget()
         self.stop_button.pack(side="right")
@@ -495,7 +603,8 @@ class App:
             title, status, text = "Finished", preflight.OK, "Your tables are ready."
             self.open_button.pack(side="right")
             self._log("\nResults:\n" + "\n".join(self._result_dirs()) + "\n")
-        self.run_title.configure(text=title, foreground=STATUS_STYLE[status][1])
+        self.run_title.configure(text=title)
+        self._color_run_header(*STATUS_STYLE[status][1:])
         self.run_step.configure(text=text)
         self.root.bell()
 
