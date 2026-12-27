@@ -164,7 +164,7 @@ Journal-level metrics (e.g., SJR/quartiles) joined via journal_id / ISSN/EISSN/t
 | eIssn | Electronic ISSN from Scimago for the journal. | Scimago | Trimmed; normalized for join (remove spaces/punct where needed). | May be empty; used with Issn/title to match journals. |
 | H index | TBD | TBD | TBD | TBD |
 | Issn | Primary ISSN from Scimago for the journal. | Scimago | Trimmed; normalized for join (remove spaces/punct where needed). | May contain multiple ISSNs or be empty. |
-| journal_abbr | TBD | TBD | TBD | TBD |
+| journal_abbr | Abbreviated journal title. | Scimago; WoS export; OpenAlex | Uppercase; when Scimago has no abbreviation, the short name of the Journal table. | Can be the full title if no abbreviation is known. |
 | journal_id | Canonical journal identifier used to link Scimagodb to Journal. | Derived by BibFusion | Assigned during journal normalization (title/ISSN clustering); ASCII/uppercase; trimmed. | FK to Journal.journal_id; may merge title variants. |
 | Overton | TBD | TBD | TBD | TBD |
 | Publisher | TBD | TBD | TBD | TBD |
