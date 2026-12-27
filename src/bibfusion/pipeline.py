@@ -6,6 +6,7 @@ from .modules import wos_txt_to_df  # Converts WoS .txt files to DataFrame
 from .modules import get_wos_references  # Extracts bibliographic references from WoS
 from .modules import merge_wos_ref  # Merges WoS references (multiple sources or duplicates)
 from .modules import get_wos_author_data  # Gets author data from WoS
+from .modules.author_affiliations import build_author_affiliation_edges  # All the affiliations of each author
 from .modules import enrich_wos_author_data  # Enriches WoS author data
 from .modules import get_article_entity  # Gets article entity from WoS
 from .modules import enrich_references_with_openalex # General reference enrichment with OpenAlex
@@ -37,7 +38,6 @@ from .modules import aggregate_sr_and_attach_scimago_ids # Aggregates SR and att
 from .modules import fill_missing_issn_eissn_with_scimago # Fills missing ISSN/EISSN with Scimago
 from .modules import resolve_duplicate_sourceids # Resolves duplicate source IDs in WoS
 from .modules import add_year_and_scimago_info # Adds year and Scimago info to scimagodb
-from .modules.author_affiliations import build_author_affiliation_edges  # All the affiliations of each author
 from .modules import merge_all_entities  # Merge WoS + Scopus entities into consolidated All_* CSVs
 from .modules import consolidate_authors  # Consolidate authors into person-level identities
 from .modules.canonical_ids import run as canonicalize_ids, copy_unchanged_tables  # Canonical cited-work IDs (issue #84)
