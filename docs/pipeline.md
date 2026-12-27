@@ -32,6 +32,13 @@ This document summarizes the end‑to‑end WoS preprocessing flow and main arti
    - `fill_missing_issn_eissn_with_scimago` → `wos_df_5`
    - `aggregate_sr_and_attach_scimago_ids` → `wos_df_6`
    - `resolve_duplicate_sourceids` + `add_year_and_scimago_info`
+   - `complete_journal_abbr` fills `journal_abbr` when Scimago has none
+   - `journals_to_review.csv` lists the journals that are not in Scimago or have no abbreviation there
+
+   All these steps, and the Scopus ones, find the journal with `journal_matching.JournalIndex`: exact
+   abbreviation, title, ISSN, abbreviation by word prefixes (`J. ENTREP. EMERG. ECON.`) and similar title.
+   A value that fits several journals is not used. For Scopus, the ISSN goes first. Journals outside
+   Scimago get a negative `journal_id` made from their name.
 
 6) Author tables from merged data
    - `get_wos_author_data(wos_df_3)` → `wos_author_raw`
