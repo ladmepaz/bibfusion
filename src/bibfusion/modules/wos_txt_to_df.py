@@ -4,6 +4,7 @@ import unicodedata
 import pandas as pd
 
 from .. import messages
+from .countries import get_finder
 
 # Manual map for characters that do not decompose cleanly (e.g., Ø -> O)
 MAPEO_ESPECIAL = str.maketrans({
@@ -33,7 +34,7 @@ def ascii_upper(val: str) -> str:
     return mapped.encode("ascii", "ignore").decode("ascii").upper().strip()
 
 
-def wos_txt_to_df(file_paths):
+def wos_txt_to_df(file_paths, path_country=None):
     """
     Converts Web of Science .txt exports into a DataFrame.
     """
@@ -332,68 +333,9 @@ def wos_txt_to_df(file_paths):
         df = df[desired_columns]
         df.rename(columns=rename_columns, inplace=True)
 
-        # Country extraction based on affiliations
-        country_map = {}
-        try:
-            repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-            country_csv = os.path.join(repo_root, "tests", "files", "country.csv")
-            if os.path.exists(country_csv):
-                cdf = pd.read_csv(country_csv, sep=";")
-                for name in cdf.get("Name", pd.Series(dtype=str)).astype(str):
-                    up = ascii_upper(name)
-                    if up:
-                        country_map[up] = up
-        except Exception:
-            country_map = {}
-
-        synonyms = {
-            "USA": "UNITED STATES",
-            "U S A": "UNITED STATES",
-            "UNITED STATES OF AMERICA": "UNITED STATES",
-            "U ARAB EMIR": "UNITED ARAB EMIRATES",
-            "UNITED ARAB EMIR": "UNITED ARAB EMIRATES",
-            "PEOPLES R CHINA": "CHINA",
-            "PEOPLES REPUBLIC OF CHINA": "CHINA",
-            "P R CHINA": "CHINA",
-            "ENGLAND": "UNITED KINGDOM",
-            "SCOTLAND": "UNITED KINGDOM",
-            "WALES": "UNITED KINGDOM",
-            "NORTHERN IRELAND": "UNITED KINGDOM",
-        }
-
-        def extract_countries(aff_str: str) -> str:
-            if not isinstance(aff_str, str) or not aff_str.strip():
-                return ""
-            s = aff_str.strip()
-            segs = re.findall(r"\[[^\]]+\][^;]*", s)
-            if not segs:
-                segs = [p for p in s.split(";") if p.strip()]
-            countries = []
-            for seg in segs:
-                parts = seg.rsplit(",", 1)
-                cand = parts[-1] if parts else seg
-                cand = ascii_upper(cand).rstrip(".")
-                cand = re.sub(r"\s+", " ", cand)
-
-                if re.search(r"\bUSA\b$", cand):
-                    norm = "UNITED STATES"
-                else:
-                    m = re.search(r"([A-Z][A-Z ]+)$", cand)
-                    tail = m.group(1).strip() if m else cand
-                    norm = synonyms.get(tail) or country_map.get(tail)
-                    if not norm:
-                        last_tok = tail.split()[-1]
-                        norm = synonyms.get(last_tok) or country_map.get(last_tok)
-                    if not norm:
-                        norm = tail
-                countries.append(norm)
-            return "; ".join(countries) if countries else ""
-
-        try:
-            if "affiliations" in df.columns:
-                df["country"] = df["affiliations"].apply(extract_countries)
-        except Exception:
-            df["country"] = ""
+        finder = get_finder(path_country)
+        if "affiliations" in df.columns and finder:
+            df["country"] = df["affiliations"].apply(finder.of_article)
 
         for col in ["ER", "EF", "TC"]:
             if col in df.columns:
