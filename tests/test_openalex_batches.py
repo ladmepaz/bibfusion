@@ -132,5 +132,5 @@ def test_the_reference_steps_use_the_groups(monkeypatch, store):
                          for d in ("10.1/a", "10.1/b", None)])
     assert list(enrich_references_with_openalex(refs, KEY)["title"][:2]) == ["10.1/a", "10.1/b"]
     cited = pd.DataFrame([{"SR": "S", "doi": "10.1/s", "cited_references": [f"https://openalex.org/W{n}" for n in (1, 2)]}])
-    assert list(openalex_enrich_ref(cited, KEY)["title"]) == ["W1", "W2"]
+    assert list(openalex_enrich_ref(cited, API_KEY_OPENALEX=KEY)["title"]) == ["W1", "W2"]
     assert len(server.groups) == 2 and server.single == []

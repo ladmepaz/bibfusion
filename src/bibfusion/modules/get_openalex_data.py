@@ -17,7 +17,7 @@ def reconstruct_abstract(abstract_inverted_index: Dict[str, List[int]]) -> str:
 
 # --- 1) Generate the 'cited_references' column ---
 
-def get_openalex_references(doi: str, API_KEY_OPENALEX: str) -> List[str]:
+def get_openalex_references(doi: str, API_KEY_OPENALEX: Optional[str] = None) -> List[str]:
     clean = doi.replace('https://doi.org/', '').strip() or None
     if not clean:
         return []
@@ -26,7 +26,7 @@ def get_openalex_references(doi: str, API_KEY_OPENALEX: str) -> List[str]:
     return [f"https://openalex.org/{r.split('/')[-1]}" for r in refs if r]
 
 
-def generate_references_column(df: pd.DataFrame, API_KEY_OPENALEX: str, doi_col: str = 'doi') -> pd.DataFrame:
+def generate_references_column(df: pd.DataFrame, doi_col: str = 'doi', API_KEY_OPENALEX: Optional[str] = None) -> pd.DataFrame:
     """
     Generates the 'cited_references' column while keeping only 'SR' and the references.
 
@@ -62,7 +62,7 @@ def generate_references_column(df: pd.DataFrame, API_KEY_OPENALEX: str, doi_col:
     return result_df
 
 # --- 2) Fetch and extract metadata for each reference ---
-def fetch_openalex_work(work_id: str, API_KEY_OPENALEX: str) -> Optional[Dict[str, Any]]:
+def fetch_openalex_work(work_id: str, API_KEY_OPENALEX: Optional[str] = None) -> Optional[Dict[str, Any]]:
     return openalex.get_work(work_id, API_KEY_OPENALEX)
 
 
@@ -151,7 +151,7 @@ def extract_work_info(w: Dict[str, Any]) -> Dict[str, Any]:
 
 
 
-def openalex_enrich_ref(df: pd.DataFrame, API_KEY_OPENALEX: str, exclude_books: bool = True, audit_dropped_path: Optional[str] = None) -> pd.DataFrame:
+def openalex_enrich_ref(df: pd.DataFrame, exclude_books: bool = True, audit_dropped_path: Optional[str] = None, API_KEY_OPENALEX: Optional[str] = None) -> pd.DataFrame:
     if 'cited_references' not in df.columns:
         raise ValueError("Missing 'cited_references' column. Run generate_references_column first.")
     
