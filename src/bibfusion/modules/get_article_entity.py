@@ -1,5 +1,7 @@
 import pandas as pd
 
+from .. import messages
+
 def get_article_entity(wos_df_3: pd.DataFrame) -> pd.DataFrame:
     """
     Build the Article dataframe from wos_df_3.
@@ -25,7 +27,7 @@ def get_article_entity(wos_df_3: pd.DataFrame) -> pd.DataFrame:
         with_doi = wos_df_3[mask_valid_doi].copy()
         without_doi = wos_df_3[~mask_valid_doi].copy()
         duplicados = with_doi.duplicated(subset=['doi'], keep='first')
-        print(f"{int(duplicados.sum())} duplicate rows found based on 'doi' (only with valid DOI).")
+        messages.info(f"Repeated articles with the same DOI removed: {int(duplicados.sum()):,}")
         with_doi = with_doi.drop_duplicates(subset=['doi'], keep='first')
         wos_df_3 = pd.concat([with_doi, without_doi], ignore_index=True)
 

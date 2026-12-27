@@ -295,7 +295,7 @@ your_data_folder/
 │   └── All_Scimagodb.csv
 └── all_data_wos_scopus_canonical/  # same All_* tables with canonical SRs
     ├── SR_canonical_map.csv        # original SR → canonical SR
-    └── audit_issue84/              # merges, blocked merges, discarded rows and summary
+    └── audit_issue84/              # merges, blocked merges, discarded rows, summary and full report (report.txt)
 ```
 
 The pipeline prints the elapsed time of each step, so you can spot slow stages (OpenAlex enrichment is typically the bottleneck due to API rate limits).

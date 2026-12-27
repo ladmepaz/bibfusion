@@ -1,5 +1,7 @@
 import pandas as pd
 
+from .. import messages
+
 def scopus_get_article_entity(scopus_df_3):
     """
     Delete duplicate rows based on 'doi'
@@ -19,7 +21,7 @@ def scopus_get_article_entity(scopus_df_3):
     df_with_doi = scopus_df_3[~mask_doi_empty]
 
     duplicate = df_with_doi.duplicated(subset=['doi'], keep='first')
-    print(f"Found {duplicate.sum()} duplicate rows based on 'doi' (excluding empty DOIs).")
+    messages.info(f"Repeated articles with the same DOI removed: {int(duplicate.sum()):,}")
 
     df_with_doi = df_with_doi.drop_duplicates(subset=['doi'], keep='first')
 

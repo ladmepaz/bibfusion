@@ -4,7 +4,6 @@ import ctypes
 import json
 import os
 import queue
-import re
 import subprocess
 import sys
 import threading
@@ -13,7 +12,7 @@ import tkinter as tk
 import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
-from . import credentials, preflight
+from . import credentials, messages, preflight
 
 SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(os.path.dirname(SRC_DIR), "data")
@@ -42,16 +41,12 @@ STATUS_STYLE = {
     PENDING: ("\u2022", MUTED, "#eff3f7"),
 }
 CHECK_DELAY_MS = 600
-STEP_LINE = re.compile(r"^(\d+(?:\.\d+)*)\. ")
 SIGNAL = "@@signal "  # sent every second by _worker
 SILENCE_LIMIT = 30  # seconds without a signal before the window says so
-# The pipeline prints each step when it ends. These are the slow ones that start after a given step.
-SLOW_STEPS = {
-    ("WoS", "1"): "Asking OpenAlex for the authors",
-    ("WoS", "3"): "Asking OpenAlex for the cited references",
-    ("Scopus", "1"): "Asking OpenAlex for the authors",
-    ("Scopus", "2"): "Asking OpenAlex for the reference lists",
-    ("Scopus", "3"): "Asking OpenAlex for the cited references",
+# How each kind of line of the pipeline looks in the window (see messages.py)
+LOG_TAGS = {
+    messages.SECTION: "section", messages.DONE: "done", messages.WORKING: "working",
+    messages.WARNING: "warning", messages.ERROR: "error",
 }
 
 
@@ -351,16 +346,24 @@ class App:
         scroll = ttk.Scrollbar(box)
         scroll.pack(side="right", fill="y")
         self.log = tk.Text(box, wrap="word", state="disabled", relief="flat", background=CARD, foreground=TEXT,
-                           font=("Consolas" if sys.platform == "win32" else "Courier", 9),
+                           font=(FONT, 10), spacing1=self._px(3),
                            padx=self._px(10), pady=self._px(8), height=5, yscrollcommand=scroll.set)
         self.log.pack(side="left", fill="both", expand=True)
         scroll.configure(command=self.log.yview)
+        self.log.tag_configure("section", foreground=HEADER_TEXT, font=(FONT, 12, "bold"), spacing1=self._px(6))
+        self.log.tag_configure("done", foreground=STATUS_STYLE[preflight.OK][1])
+        self.log.tag_configure("working", foreground=ACCENT)
+        self.log.tag_configure("warning", foreground=STATUS_STYLE[preflight.WARNING][1])
+        self.log.tag_configure("error", foreground=STATUS_STYLE[preflight.ERROR][1])
+        self.log.tag_configure("detail", foreground=MUTED)
         return page
 
-    def _log(self, text):
+    def _log(self, *chunks):
+        """Add text to the log. Each chunk is a (text, tag) pair."""
         at_end = self.log.yview()[1] >= 0.999  # do not move the text while the user reads above
         self.log.configure(state="normal")
-        self.log.insert("end", text)
+        for text, tag in chunks:
+            self.log.insert("end", text, tag)
         self.log.configure(state="disabled")
         if at_end:
             self.log.see("end")
@@ -575,18 +578,24 @@ class App:
         self.requests_sent = requests_sent
 
     def _on_log(self, line):
-        self._log(line)
-        text = line.strip()
-        step = STEP_LINE.match(text)
-        if text.startswith("Reading "):
-            self.source = text.split()[1]
+        symbol, _, text = line.strip().partition(" ")
+        tag = LOG_TAGS.get(symbol)
+        if not tag:
+            self._log((line, "detail" if line.startswith("      ") else ""))
+            return
+        if tag == "section":
+            self._log((f"{text}\n", tag))
+            self.source = text
             self.run_step.configure(text=text)
-        elif step:
-            now = SLOW_STEPS.get((self.source, step.group(1)))
-            if now:
-                self.run_step.configure(text=f"{self.source}: {now}. This is one of the longest steps.")
-            else:
-                self.run_step.configure(text=f"{self.source}: step completed: {text}")
+            return
+        # Only the symbol of a finished step is colored, and its counts and time are dimmed
+        if tag == "done":
+            main, dot, detail = text.partition(" \u00b7 ")
+            self._log((f"   {symbol}  ", tag), (main, ""), (f"{dot}{detail}\n", "detail"))
+        else:
+            self._log((f"   {symbol}  {text}\n", tag))
+        if tag in ("done", "working"):
+            self.run_step.configure(text=f"{self.source}: {text}")
 
     def _on_finished(self, code):
         self.process = None
@@ -602,7 +611,7 @@ class App:
         else:
             title, status, text = "Finished", preflight.OK, "Your tables are ready."
             self.open_button.pack(side="right")
-            self._log("\nResults:\n" + "\n".join(self._result_dirs()) + "\n")
+            self._log(("Results\n", "section"), *((f"      {folder}\n", "detail") for folder in self._result_dirs()))
         self.run_title.configure(text=title)
         self._color_run_header(*STATUS_STYLE[status][1:])
         self.run_step.configure(text=text)

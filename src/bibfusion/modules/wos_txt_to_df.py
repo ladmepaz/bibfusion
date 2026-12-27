@@ -3,6 +3,8 @@ import re
 import unicodedata
 import pandas as pd
 
+from .. import messages
+
 # Manual map for characters that do not decompose cleanly (e.g., Ø -> O)
 MAPEO_ESPECIAL = str.maketrans({
     "Ø": "O", "ø": "o",
@@ -400,13 +402,13 @@ def wos_txt_to_df(file_paths):
         return df
 
     except FileNotFoundError as e:
-        print(f"Error: {e}")
+        messages.error(str(e))
         return None
     except ValueError as e:
-        print(f"Error: {e}")
+        messages.error(str(e))
         return None
     except Exception as e:
-        print(f"An unexpected error occurred: {e}")
+        messages.error(f"The WoS file could not be read: {e}")
         return None
 
 

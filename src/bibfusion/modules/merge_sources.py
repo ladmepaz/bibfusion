@@ -2,6 +2,8 @@ import re
 import unicodedata
 from typing import Dict, Tuple, List
 
+from .. import messages
+
 import pandas as pd
 from rapidfuzz import fuzz, process
 
@@ -79,8 +81,10 @@ def merge_articles(wos_article: pd.DataFrame,
         df["__doi_norm"] = df.get("doi", "").apply(normalize_doi)
         df["__is_main"] = df.get("ismainarticle", False).apply(normalize_bool)
 
-    print("WoS main (orig):", int(wos["__is_main"].sum()))
-    print("Scopus main (orig):", int(scopus["__is_main"].sum()))
+    messages.info(
+        f"Main articles before merging: {int(wos['__is_main'].sum()):,} from WoS, "
+        f"{int(scopus['__is_main'].sum()):,} from Scopus"
+    )
 
     # ===================== IDENTIFICAR DOIs COMPARTIDOS ENTRE FUENTES =====================
     wos_dois = set(wos["__doi_norm"]) - {""}
@@ -166,9 +170,11 @@ def merge_articles(wos_article: pd.DataFrame,
     )
 
     # ===================== SANITY CHECK =====================
-    print("WoS main merged:", int(merged.get("ismain_wos", pd.Series([False])).sum()))
-    print("Scopus main merged:", int(merged.get("ismain_scopus", pd.Series([False])).sum()))
-    print("Main después merge:", int(merged.get("ismainarticle", pd.Series([False])).sum()))
+    messages.info(
+        f"Main articles after merging: {int(merged.get('ismain_wos', pd.Series([False])).sum()):,} from WoS, "
+        f"{int(merged.get('ismain_scopus', pd.Series([False])).sum()):,} from Scopus, "
+        f"{int(merged.get('ismainarticle', pd.Series([False])).sum()):,} in total"
+    )
 
     # Return the merged dataframe and the populated DOI mapping
     return merged, doi_to_primary_sr_map
@@ -628,7 +634,6 @@ def merge_all_entities(wos_dir: str, scopus_dir: str, out_dir: str) -> Dict[str,
     wos_article = pd.read_csv(f"{wos_dir}/Article.csv")
     scopus_article = pd.read_csv(f"{scopus_dir}/Article.csv")
     all_articles, doi_map = merge_articles(wos_article, scopus_article)
-    print("Main después merge:", len(all_articles[all_articles['ismainarticle'] == True]))
     all_articles.to_csv(f"{out_dir}/All_Articles.csv", index=False)
 
     # Authors / ArticleAuthor

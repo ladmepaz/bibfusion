@@ -4,6 +4,8 @@ import pandas as pd
 import time
 from typing import List, Optional, Dict, Any
 
+from .. import messages
+
 # Utility to reconstruct abstract from abstract_inverted_index
 
 def reconstruct_abstract(abstract_inverted_index: Dict[str, List[int]]) -> str:
@@ -29,44 +31,44 @@ def get_openalex_references(doi: str, API_KEY_OPENALEX: str) -> List[str]:
             refs = data.get("referenced_works", [])
             return [f"https://openalex.org/{r.split('/')[-1]}" for r in refs if r]
         except (ConnectionError, Timeout) as e:
-            print(f"❌ Connection lost/Timeout for DOI {doi}. Attempting reconnection...")
+            messages.warn(f"Connection lost while asking for DOI {doi}")
 
             # Internal loop for pause and connection check
             while True:
                 PAUSE_TIME = 15
-                print(f"   Pausing for {PAUSE_TIME} seconds.")
+                messages.info(f"Next try in {PAUSE_TIME} seconds")
                 time.sleep(PAUSE_TIME)
             
                 try:
                     # Light ping attempt to a reliable site to check the network
                     requests.get("https://1.1.1.1", timeout=10) 
-                    print("✅ Connection reestablished. Retrying the request to OpenAlex...")
+                    messages.info("Connection is back")
                     break # Exit the pause loop and retry the main request
                 except (ConnectionError, Timeout):
-                    print("❌ Connection still unstable. Pausing again.")
+                    messages.warn("Still no connection")
 
         except HTTPError as e:
             status_code = e.response.status_code
             
             if status_code == 404:
-                print(f"DOI not found (404): {doi}. Skipping.")
+                messages.info(f"Not found in OpenAlex: DOI {doi}")
                 return [] # Return empty list 
             
             elif status_code == 429:
-                print(f"Rate limit (429) reached. Pausing for 30 seconds...")
+                messages.warn("OpenAlex limit reached. Next try in 30 seconds")
                 time.sleep(30)
                 continue # Retry
             
             else:
-                print(f"   🛑 Unexpected HTTP error ({status_code}) for {doi}. Skipping.")
+                messages.warn(f"OpenAlex answered with error {status_code} for DOI {doi}. Skipped")
                 return [] # Return empty list 
         
         except RequestException as e:
-            print(f"❌ Unknown Request error for {doi}: {e}")
+            messages.warn(f"The request for DOI {doi} failed: {messages.reason(e)}")
             return [] # Return empty list
 
         except Exception as e:
-            print(f"   🛑 Unexpected general error for {doi}: {e}")
+            messages.warn(f"DOI {doi} could not be read: {messages.reason(e)}")
             return [] # Return empty list
 
 
@@ -116,49 +118,49 @@ def fetch_openalex_work(work_id: str, API_KEY_OPENALEX: str) -> Optional[Dict[st
             return r.json()
         # Connection error handling
         except (ConnectionError, Timeout) as e:
-            print(f"❌ Connection lost/Timeout for Work ID {work_id}. Attempting reconnection...")
+            messages.warn(f"Connection lost while asking for work {work_id}")
             
             # Internal loop for pause and connection check
             while True:
                 PAUSE_TIME = 15
-                print(f"   Pausing for {PAUSE_TIME} seconds.")
+                messages.info(f"Next try in {PAUSE_TIME} seconds")
                 time.sleep(PAUSE_TIME)
                 
                 try:
                     # Light ping attempt to a reliable site to check the network
                     requests.get("https://1.1.1.1", timeout=10) 
-                    print("✅ Connection reestablished. Retrying the request to OpenAlex...")
+                    messages.info("Connection is back")
                     break # Exit the pause loop and retry the main request
                 except (ConnectionError, Timeout):
-                    print("❌ Connection still unstable. Pausing again.")
+                    messages.warn("Still no connection")
         # HTTP error handling
         except HTTPError as e:
             status_code = e.response.status_code
             
             if status_code == 404:
                 # Resource does not exist (Not a connection error, no retry)
-                print(f"Work ID not found (404): {work_id}. Skipping.")
+                messages.info(f"Not found in OpenAlex: work {work_id}")
                 return None 
             
             elif status_code == 429:
                 # Rate limit reached (Wait and retry)
-                print(f"Rate limit (429) reached. Pausing for 30 seconds...")
+                messages.warn("OpenAlex limit reached. Next try in 30 seconds")
                 time.sleep(30)
                 continue # Return to the beginning of the while True loop to retry the same work_id
 
             else:
                 # Other HTTP errors (e.g., 5xx from OpenAlex server)
-                print(f"Unexpected HTTP error ({status_code}) for {work_id}. Skipping.")
+                messages.warn(f"OpenAlex answered with error {status_code} for work {work_id}. Skipped")
                 return None
 
         # Handling any other Requests exceptions
         except RequestException as e:
-            print(f"Unknown Request error for {work_id}: {e}")
+            messages.warn(f"The request for work {work_id} failed: {messages.reason(e)}")
             return None
         
         # Handling any other general exceptions
         except Exception as e:
-            print(f"Unexpected general error for {work_id}: {e}")
+            messages.warn(f"Work {work_id} could not be read: {messages.reason(e)}")
             return None
         
 
