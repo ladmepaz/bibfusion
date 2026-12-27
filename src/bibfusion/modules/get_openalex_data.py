@@ -2,6 +2,7 @@ import pandas as pd
 from typing import List, Optional, Dict, Any
 
 from .. import openalex
+from .journal_matching import get_index
 
 # Utility to reconstruct abstract from abstract_inverted_index
 
@@ -133,6 +134,7 @@ def extract_work_info(w: Dict[str, Any]) -> Dict[str, Any]:
         'title': w.get('title'),
         'doi': doi_raw.replace('https://doi.org/', '') if doi_raw else None,
         'journal': source.get('display_name'),
+        'source_issn': '; '.join(source.get('issn') or []) or None,
         'source_title': None,
         'volume': bib.get('volume'),
         'issue': bib.get('issue'),
@@ -234,7 +236,7 @@ def openalex_enrich_ref(df: pd.DataFrame, API_KEY_OPENALEX: str, exclude_books: 
     cols = [
         'SR_original', 'doi_original', 'openalex_id', 'openalex_url', 
         'authors', 'authors_with_affiliations', 'orcids',
-        'title', 'doi', 'journal', 'source_title', 'volume', 'issue', 'page',
+        'title', 'doi', 'journal', 'source_issn', 'source_title', 'volume', 'issue', 'page',
         'journal_issue_number', 'abstract', 'year', 'cited_by', 'author_keywords'
     ]
     return enriched[[c for c in cols if c in enriched.columns]]
@@ -246,28 +248,21 @@ def openalex_enrich_ref(df: pd.DataFrame, API_KEY_OPENALEX: str, exclude_books: 
 # ##################################
 
 
-from rapidfuzz import process, fuzz
-
-def fill_source_title_from_scimago(df: pd.DataFrame, scimago: pd.DataFrame, cutoff=95) -> pd.DataFrame:
+def fill_source_title_from_scimago(df: pd.DataFrame, scimago: pd.DataFrame) -> pd.DataFrame:
     """
-    Fill 'source_title' in df using approximate matching with scimago, using rapidfuzz.
+    Fill 'source_title' with the abbreviation of the journal in Scimago, found by its ISSN or name.
+
+    A journal without abbreviation gets its title, and one that is not in Scimago the name that
+    OpenAlex gives. It is only empty when OpenAlex gives no journal.
     """
-    # Preprocess
-    scimago['Title_clean'] = scimago['Title'].str.upper().str.strip()
-    title_to_abbr = dict(zip(scimago['Title_clean'], scimago['journal_abbr']))
-
-    scimago_titles = scimago['Title_clean'].tolist()
-
+    index = get_index(scimago)
     df = df.copy()
-    df['source_title'] = ''
-
-    for i in range(len(df)):
-        journal = str(df.at[i, 'journal']).upper().strip()
-        match = process.extractOne(journal, scimago_titles, scorer=fuzz.ratio)
-        if match and match[1] >= cutoff:
-            df.at[i, 'source_title'] = title_to_abbr[match[0]]
-    
-    return df
+    issns = df['source_issn'] if 'source_issn' in df.columns else pd.Series(pd.NA, index=df.index)
+    df['source_title'] = [
+        index.label(index.find(name, issn=issn, issn_first=True)[0], name) if isinstance(name, str) else ''
+        for name, issn in zip(df['journal'], issns)
+    ]
+    return df.drop(columns='source_issn', errors='ignore')
 
 
 

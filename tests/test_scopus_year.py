@@ -14,10 +14,10 @@ def _leer(tmp_path, extra=""):
 
 def test_fila_vacia_no_altera_el_sr(tmp_path):
     esperado = list(_leer(tmp_path)["SR"])
-    assert esperado == ["CHAN K, 2025"]
+    assert esperado == ["CHAN K, 2025, BMC MED EDUC"]
     assert list(_leer(tmp_path, ",,,,\n")["SR"]) == esperado
 
 
 def test_anio_faltante_no_altera_los_demas_sr(tmp_path):
     sr = _leer(tmp_path, "Lee A.,\"Lee, Ana (2)\",Title B,,BMC Medical Education\n")["SR"]
-    assert sr.iloc[0] == "CHAN K, 2025"
+    assert sr.iloc[0] == "CHAN K, 2025, BMC MED EDUC"

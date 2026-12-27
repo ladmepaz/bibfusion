@@ -37,6 +37,7 @@ from .modules import aggregate_sr_and_attach_scimago_ids # Aggregates SR and att
 from .modules import fill_missing_issn_eissn_with_scimago # Fills missing ISSN/EISSN with Scimago
 from .modules import resolve_duplicate_sourceids # Resolves duplicate source IDs in WoS
 from .modules import add_year_and_scimago_info # Adds year and Scimago info to scimagodb
+from .modules.journal_matching import complete_journal_abbr, journals_to_review  # Journals without abbreviation
 from .modules import merge_all_entities  # Merge WoS + Scopus entities into consolidated All_* CSVs
 from .modules import consolidate_authors  # Consolidate authors into person-level identities
 from .modules.canonical_ids import run as canonicalize_ids, copy_unchanged_tables  # Canonical cited-work IDs (issue #84)
@@ -209,7 +210,10 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         # scimago_raw = pd.read_csv(os.path.join(output_dir,'6_temp_scimago_raw.csv'))
         done("Duplicate journals resolved", count(len(journal), "journal"))
         
+        journals_to_review(wos_df_6, scimago).to_csv(os.path.join(output_dir,'journals_to_review.csv'), index=False)
+        
         scimagodb = add_year_and_scimago_info(scimago_raw, wos_df_3, scimago)
+        scimagodb = complete_journal_abbr(scimagodb, journal)
         scimagodb.to_csv(os.path.join(output_dir,'scimagodb.csv'), index=False)
         # scimagodb = pd.read_csv(os.path.join(output_dir,'scimagodb.csv'))
 
@@ -399,7 +403,9 @@ def _preprocess(path_wos, path_scopus, path_scimago, path_country, API_KEY_OPENA
         scimago['year'] = scimago['year'].dropna().astype(int).astype(str).reindex(scimago.index)
 
         # Enrich with Scimago
+        journals_to_review(scopus_df_6, scimago).to_csv(os.path.join(output_dir,'journals_to_review.csv'), index=False)
         scimagodb = add_year_and_scimago_info(scimago_raw, scopus_df_3, scimago)
+        scimagodb = complete_journal_abbr(scimagodb, journal)
         scimagodb.to_csv(os.path.join(output_dir,'scimagodb.csv'), index=False)
         done("Scimago metrics added")
 
